@@ -1,0 +1,132 @@
+# Deploys tapes.audetic.link whenever main changes: the PWA, the Locker relay
+# at /l/* and the native app link files, as one Cloudflare Worker with a D1
+# database (alchemy.run.ts).
+#
+# Setup, in Settings > Secrets and variables > Actions:
+#   Secrets:   CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID
+#   Variables: TAPES_DOMAIN (default tapes.audetic.link),
+#              APPLE_TEAM_ID, ANDROID_SHA256_FINGERPRINTS (both optional)
+# The README's "Deploy" section lists the token's permissions.
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Never run two deploys at once, and never cancel one halfway through.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+env:
+  TAPES_DOMAIN: ${{ vars.TAPES_DOMAIN || 'tapes.audetic.link' }}
+
+jobs:
+  deploy:
+    if: github.repository == 'silvabyte/AudeticTapes'
+    runs-on: ubuntu-latest
+    steps:
+      # Secrets cannot be read in a job-level `if`, so check here. No token
+      # yet skips with a notice (a green run, not a red X); a half-configured
+      # repository fails and names the missing secret.
+      - name: Check configuration
+        id: config
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ]; then
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=Deploy skipped::Add the CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID repository secrets to deploy. The README's \"Deploy\" section walks through it."
+            exit 0
+          fi
+          if [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::error title=Missing secret::Add the CLOUDFLARE_ACCOUNT_ID repository secret, then run Deploy again."
+            exit 1
+          fi
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - if: steps.config.outputs.configured == 'true'
+        uses: actions/checkout@v4
+
+      # Fail fast, with plain-language fixes, when the token can't do what a
+      # deploy needs (including DNS and Workers Routes on the domain's zone).
+      - if: steps.config.outputs.configured == 'true'
+        name: Check Cloudflare
+        run: bash scripts/cloudflare-preflight.sh
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+
+      - if: steps.config.outputs.configured == 'true'
+        uses: oven-sh/setup-bun@v2
+
+      # Alchemy needs Node 24.11+.
+      - if: steps.config.outputs.configured == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - if: steps.config.outputs.configured == 'true'
+        run: bun install --frozen-lockfile
+
+      - if: steps.config.outputs.configured == 'true'
+        run: bun run typecheck
+
+      - if: steps.config.outputs.configured == 'true'
+        run: bun run test
+
+      - if: steps.config.outputs.configured == 'true'
+        run: bun run build
+
+      # Alchemy uses CLOUDFLARE_API_TOKEN + CLOUDFLARE_ACCOUNT_ID from the
+      # environment, so no `alchemy profile` is needed. `bun run deploy`
+      # targets the fixed "production" stage, the same one a local
+      # `bun run deploy` updates; state lives in Cloudflare. --yes approves
+      # the plan (CI cannot answer prompts) and --no-input makes any other
+      # prompt fail instead of hang. The first deploy attaches the custom
+      # domain, creating its DNS record and certificate.
+      - if: steps.config.outputs.configured == 'true'
+        name: Deploy
+        run: bun run deploy --yes --no-input
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          # Empty when unset; alchemy.run.ts then serves the files with no app.
+          APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+          ANDROID_SHA256_FINGERPRINTS: ${{ vars.ANDROID_SHA256_FINGERPRINTS }}
+
+      # A new custom domain can take a minute or two for DNS and the
+      # certificate, so retry before calling it broken.
+      - if: steps.config.outputs.configured == 'true'
+        name: Smoke test
+        run: |
+          base="https://$TAPES_DOMAIN"
+          fetch() {
+            for attempt in $(seq 1 20); do
+              if curl -fsS --max-time 10 "$base$1" -o "$RUNNER_TEMP/out"; then
+                return 0
+              fi
+              echo "Waiting for $base$1 (attempt $attempt)…"
+              sleep 15
+            done
+            return 1
+          }
+          fetch /l/v1/health || { echo "::error title=Relay is down::$base/l/v1/health did not answer"; exit 1; }
+          jq -e '.ok == true and .software == "audetic-tapes"' "$RUNNER_TEMP/out"
+          version="$(jq -r .version "$RUNNER_TEMP/out")"
+          fetch /.well-known/assetlinks.json || { echo "::error title=App links missing::$base/.well-known/assetlinks.json did not answer"; exit 1; }
+          jq -e 'type == "array"' "$RUNNER_TEMP/out"
+          fetch / || { echo "::error title=App is down::$base did not answer"; exit 1; }
+          echo "::notice title=Audetic Tapes is live::$base (v$version)"
+          {
+            echo "### Audetic Tapes is live"
+            echo
+            echo "- App: $base"
+            echo "- Locker relay: $base/l/v1/health (v$version)"
+            echo "- App links: $base/.well-known/assetlinks.json, $base/.well-known/apple-app-site-association"
+          } >> "$GITHUB_STEP_SUMMARY"

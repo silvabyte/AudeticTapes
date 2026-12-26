@@ -1,0 +1,71 @@
+{
+  "name": "audetic-tapes",
+  "version": "0.1.0",
+  "type": "module",
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "AUDETIC_LOCAL_STATE=1 TAPES_DOMAIN= alchemy dev",
+    "deploy": "alchemy deploy --stage production",
+    "logs": "alchemy logs --stage production",
+    "destroy": "alchemy destroy --stage production",
+    "dev:web": "vite",
+    "build": "vite build",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.infra.json && tsc --noEmit -p packages/open-doors/tsconfig.json",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "test": "vitest run",
+    "lint": "oxlint src packages && effect-tsgo patch --no-typescript --oxlint && oxlint --config .oxlintrc.effect.json --deny-warnings src packages",
+    "check:migrations": "bun scripts/check-migrations.ts",
+    "check:open-doors": "bun scripts/open-doors.ts check",
+    "sync:open-doors": "bun scripts/open-doors.ts sync",
+    "cap:sync": "vite build && cap sync",
+    "release": "bun scripts/release.ts"
+  },
+  "dependencies": {
+    "@audetic/open-doors": "workspace:*",
+    "@capacitor/app": "9.0.3",
+    "@capacitor/core": "9.2.1",
+    "@effect/platform-browser": "4.2.1",
+    "@foldkit/ui": "0.171.1",
+    "effect": "4.2.1",
+    "foldkit": "0.171.1",
+    "uqr": "0.1.3"
+  },
+  "devDependencies": {
+    "@alchemy.run/cloudflare": "2.0.0-beta.88",
+    "@alchemy.run/frontend-frameworks": "2.0.0-beta.88",
+    "@capacitor/android": "9.2.1",
+    "@capacitor/cli": "9.2.1",
+    "@capacitor/ios": "9.2.1",
+    "@cloudflare/workers-types": "^5.20261209.1",
+    "@effect/platform-bun": "4.2.1",
+    "@effect/platform-node": "4.2.1",
+    "@effect/tsgo": "0.50.0",
+    "@foldkit/devtools": "0.171.1",
+    "@foldkit/devtools-mcp": "0.26.0",
+    "@foldkit/oxlint-plugin": "0.15.4",
+    "@foldkit/vite-plugin": "0.29.1",
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/node": "^24",
+    "alchemy": "2.0.0-beta.88",
+    "happy-dom": "^20.14.5",
+    "oxfmt": "^0.66.0",
+    "oxlint": "1.85.0",
+    "oxlint-tsgolint": "7.0.2003",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.1",
+    "vitest": "^5.0.2"
+  },
+  "overrides": {
+    "effect": "4.2.1",
+    "@effect/platform-browser": "4.2.1"
+  },
+  "private": true,
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.22"
+  }
+}

@@ -1,0 +1,221 @@
+import { Option, Redacted } from 'effect'
+import { Command, given, message, model, story } from 'foldkit/story'
+import { modifyFields } from 'foldkit/struct'
+import { describe, expect, test } from 'vitest'
+
+import { Edit } from './edits'
+import { Message } from './message'
+import { LockerFlow, LockerStatus, SyncState } from './model'
+import { encodeBytes } from './shared/base64url'
+import { pairingFragment } from './shared/lockerCrypto'
+import { booted, initAt, opsOf, wrens } from './test/fixtures'
+import {
+  JoinWithSecret,
+  RecordEdits,
+  Redirect,
+  SyncLocker,
+  update,
+} from './update'
+
+const secret = new Uint8Array(32).fill(7)
+const lockerSummary = { lockerId: 'L'.repeat(43), pendingCount: 0 }
+
+describe('boot', () => {
+  test('the shelf opens once device storage answers, with sync off', () => {
+    story(
+      update,
+      given(initAt('https://tapes.audetic.link/')),
+      model(starting => {
+        expect(starting.page._tag).toBe('Starting')
+        expect(starting.locker._tag).toBe('Unknown')
+      }),
+      message(
+        Message.SucceededLoadDevice({
+          device: { ops: [], isDurable: true, maybeLocker: Option.none() },
+        }),
+      ),
+      model(ready => {
+        expect(ready.page._tag).toBe('Shelf')
+        expect(ready.locker._tag).toBe('Off')
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a device already in a Locker syncs as soon as it boots', () => {
+    story(
+      update,
+      given(initAt('https://tapes.audetic.link/')),
+      message(
+        Message.SucceededLoadDevice({
+          device: {
+            ops: [],
+            isDurable: true,
+            maybeLocker: Option.some(lockerSummary),
+          },
+        }),
+      ),
+      model(ready => {
+        expect(ready.locker._tag).toBe('Linked')
+      }),
+      Command.expectExact(SyncLocker),
+      Command.resolve(SyncLocker, Message.FailedSync({ reason: 'offline' })),
+      model(failed => {
+        expect(failed.locker._tag === 'Linked' && failed.locker.sync._tag).toBe(
+          'Failed',
+        )
+      }),
+    )
+  })
+})
+
+describe('shelf edits', () => {
+  test('following an artist records the edit on the device', () => {
+    const ops = opsOf([Edit.Follow({ origin: wrens, name: 'Wrens' })])
+    story(
+      update,
+      given(booted('https://tapes.audetic.link/following')),
+      message(Message.ClickedFollow({ origin: wrens, name: 'Wrens' })),
+      Command.expectExact(RecordEdits),
+      Command.resolve(
+        RecordEdits,
+        Message.SucceededRecordEdits({ ops, pendingCount: 0 }),
+      ),
+      model(followed => {
+        expect(followed.ops).toEqual(ops)
+      }),
+    )
+  })
+})
+
+describe('locker', () => {
+  test('a pairing link asks first, scrubs the secret from the address bar, then joins', () => {
+    story(
+      update,
+      given(
+        initAt(`https://tapes.audetic.link/locker#${pairingFragment(secret)}`),
+      ),
+      message(
+        Message.SucceededLoadDevice({
+          device: { ops: [], isDurable: true, maybeLocker: Option.none() },
+        }),
+      ),
+      model(asking => {
+        expect(asking.page._tag === 'Locker' && asking.page.flow._tag).toBe(
+          'ConfirmPairing',
+        )
+      }),
+      Command.expectExact(Redirect),
+      Command.resolve(Redirect, Message.CompletedNavigate()),
+      message(Message.ClickedJoinPairing()),
+      model(joining => {
+        expect(joining.page._tag === 'Locker' && joining.page.flow._tag).toBe(
+          'Working',
+        )
+      }),
+      Command.expectExact(JoinWithSecret),
+      Command.resolve(
+        JoinWithSecret,
+        Message.SucceededLockerAction({
+          device: {
+            ops: [],
+            isDurable: true,
+            maybeLocker: Option.some(lockerSummary),
+          },
+          note: 'This device joined your Locker.',
+        }),
+      ),
+      model(joined => {
+        expect(joined.locker._tag).toBe('Linked')
+        expect(joined.page._tag === 'Locker' && joined.page.flow).toEqual(
+          LockerFlow.Idle(),
+        )
+        expect(joined.maybeNotice).toEqual(
+          Option.some('This device joined your Locker.'),
+        )
+      }),
+      Command.expectExact(SyncLocker),
+      Command.resolve(
+        SyncLocker,
+        Message.SucceededSync({
+          summary: { ops: [], pendingCount: 0, usedBytes: 1024, syncedAt: 5 },
+        }),
+      ),
+      model(synced => {
+        expect(
+          synced.locker._tag === 'Linked' && synced.locker.maybeLastSyncedAt,
+        ).toEqual(Option.some(5))
+      }),
+    )
+  })
+
+  test('the joined secret is the one in the pairing link', () => {
+    const asking = update(
+      initAt(`https://tapes.audetic.link/locker#${pairingFragment(secret)}`),
+      Message.SucceededLoadDevice({
+        device: { ops: [], isDurable: true, maybeLocker: Option.none() },
+      }),
+    ).model
+    expect(
+      asking.page._tag === 'Locker' &&
+        asking.page.flow._tag === 'ConfirmPairing' &&
+        Redacted.value(asking.page.flow.secret),
+    ).toBe(encodeBytes(secret))
+  })
+
+  test('a mistyped recovery code is caught before anything leaves the device', () => {
+    story(
+      update,
+      given(booted('https://tapes.audetic.link/locker')),
+      message(Message.UpdatedRecoveryInput({ value: 'ABCD EFGH' })),
+      message(Message.SubmittedRecoveryCode()),
+      model(failed => {
+        expect(failed.page._tag === 'Locker' && failed.page.flow._tag).toBe(
+          'Failed',
+        )
+      }),
+      Command.expectNone(),
+    )
+  })
+
+  test('a change made mid-sync queues one more sync instead of overlapping', () => {
+    const syncing = modifyFields(booted('https://tapes.audetic.link/'), {
+      locker: () =>
+        LockerStatus.Linked({
+          lockerId: lockerSummary.lockerId,
+          pendingCount: 0,
+          usedBytes: 0,
+          maybeLastSyncedAt: Option.none(),
+          sync: SyncState.Syncing({ isQueued: false }),
+        }),
+    })
+    story(
+      update,
+      given(syncing),
+      message(Message.TickedSync()),
+      model(queued => {
+        expect(queued.locker._tag === 'Linked' && queued.locker.sync).toEqual(
+          SyncState.Syncing({ isQueued: true }),
+        )
+      }),
+      Command.expectNone(),
+      message(
+        Message.SucceededSync({
+          summary: { ops: [], pendingCount: 0, usedBytes: 120, syncedAt: 1 },
+        }),
+      ),
+      Command.expectExact(SyncLocker),
+      Command.resolve(
+        SyncLocker,
+        Message.SucceededSync({
+          summary: { ops: [], pendingCount: 0, usedBytes: 120, syncedAt: 2 },
+        }),
+      ),
+      model(done => {
+        expect(done.locker._tag === 'Linked' && done.locker.sync).toEqual(
+          SyncState.Idle(),
+        )
+      }),
+    )
+  })
+})

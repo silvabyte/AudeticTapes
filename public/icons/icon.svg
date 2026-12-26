@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#ece6da"/>
+  <!-- cassette shell -->
+  <rect x="56" y="120" width="400" height="272" rx="34" fill="#1a1714"/>
+  <!-- J-card label with the signal stripe -->
+  <rect x="88" y="148" width="336" height="148" rx="14" fill="#f6f1e7"/>
+  <rect x="88" y="148" width="336" height="34" rx="14" fill="#ff4d00"/>
+  <rect x="88" y="168" width="336" height="14" fill="#ff4d00"/>
+  <!-- tape window and reels -->
+  <rect x="150" y="204" width="212" height="72" rx="36" fill="#1a1714"/>
+  <circle cx="190" cy="240" r="26" fill="#f6f1e7"/>
+  <circle cx="322" cy="240" r="26" fill="#f6f1e7"/>
+  <circle cx="190" cy="240" r="9" fill="#1a1714"/>
+  <circle cx="322" cy="240" r="9" fill="#1a1714"/>
+  <!-- bottom bridge -->
+  <path d="M146 392 L170 330 H342 L366 392 Z" fill="#2c2722"/>
+  <circle cx="206" cy="362" r="9" fill="#ece6da"/>
+  <circle cx="306" cy="362" r="9" fill="#ece6da"/>
+</svg>

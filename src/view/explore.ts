@@ -1,0 +1,172 @@
+// Explore: the webring, two hops out from the artists a fan follows. Each
+// Takes site lists its own neighbors; Tapes walks them on the device.
+
+import { Array, Option } from 'effect'
+import { Html, HtmlBuilder } from 'foldkit/html'
+
+import { type ExploreSite, exploreSites } from '../derive'
+import { plural } from '../format'
+import { Message } from '../message'
+import { type Model } from '../model'
+import { followingRouter, siteHref } from '../route'
+import { hostOf } from '../shared/origin'
+import { isFollowing } from '../shared/shelf'
+import { deckView, dockView, emptyView, sectionTitle } from '../ui'
+import { viewContext } from './context'
+
+type H = HtmlBuilder<Message>
+
+const nameOf = (model: Model, origin: string): string => {
+  const { shelf } = viewContext(model)
+  return Option.match(
+    Array.findFirst(shelf.following, follow => follow.origin === origin),
+    { onNone: () => hostOf(origin), onSome: follow => follow.name },
+  )
+}
+
+const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
+  const { shelf } = viewContext(model)
+  const followed = isFollowing(shelf, site.origin)
+  return h.keyed('li')(
+    site.origin,
+    [h.Class('flex items-center gap-3 py-2.5')],
+    [
+      h.a(
+        [h.Href(siteHref(site.origin)), h.Class('min-w-0 flex-1')],
+        [
+          h.p(
+            [h.Class('flex items-center gap-2')],
+            [
+              h.span([h.Class('truncate font-medium')], [site.name]),
+              site.isMutual
+                ? h.span(
+                    [
+                      h.Class('chip shrink-0 text-go'),
+                      h.Title('They list each other as neighbors'),
+                    ],
+                    ['⇄ Mutual'],
+                  )
+                : h.empty,
+            ],
+          ),
+          h.p(
+            [h.Class('truncate font-mono text-[11px] text-ink-faint')],
+            [
+              `${hostOf(site.origin)} · via ${Array.join(
+                Array.map(site.via, origin => nameOf(model, origin)),
+                ', ',
+              )}`,
+            ],
+          ),
+        ],
+      ),
+      followed
+        ? h.span([h.Class('label px-2 text-go')], ['Following'])
+        : h.button(
+            [
+              h.Type('button'),
+              h.Class('key shrink-0'),
+              h.AriaLabel(`Follow ${site.name}`),
+              h.OnClick(
+                Message.ClickedFollow({ origin: site.origin, name: site.name }),
+              ),
+            ],
+            ['+ Follow'],
+          ),
+    ],
+  )
+}
+
+const hopSection = (
+  model: Model,
+  title: string,
+  sites: ReadonlyArray<ExploreSite>,
+  h: H,
+): Html =>
+  Array.match(sites, {
+    onEmpty: () => h.empty,
+    onNonEmpty: rows =>
+      h.div(
+        [],
+        [
+          sectionTitle(title, h),
+          h.ul(
+            [h.Class('panel divide-y divide-paper-dark/70 px-3')],
+            Array.map(rows, site => siteRow(model, site, h)),
+          ),
+        ],
+      ),
+  })
+
+export const exploreView = (model: Model, h: H): Html => {
+  const { shelf, isPlayerActive } = viewContext(model)
+  const sites = exploreSites(shelf, model.sites)
+  const hopOne = Array.filter(sites, site => site.hop === 1)
+  const hopTwo = Array.filter(sites, site => site.hop === 2)
+  return h.div(
+    [h.Class('flex flex-1 flex-col')],
+    [
+      deckView(
+        [
+          h.p([h.Class('label')], ['Explore']),
+          h.p(
+            [h.Class('mt-1 text-lg text-deck-ink')],
+            [plural(sites.length, 'neighbor', 'neighbors')],
+          ),
+          h.p(
+            [h.Class('text-xs text-deck-dim')],
+            [
+              'Artists list the sites they love. Tapes walks that webring two hops out from who you follow. No charts, no algorithm.',
+            ],
+          ),
+        ],
+        h,
+      ),
+      Array.match(sites, {
+        onEmpty: () =>
+          h.div(
+            [h.Class('mt-6')],
+            [
+              Array.isReadonlyArrayNonEmpty(shelf.following)
+                ? emptyView(
+                    'No neighbors listed yet',
+                    'None of the artists you follow list neighbors yet. Sites on Audetic Takes v0.5 and later can name the artists they love; they show up here.',
+                    h,
+                  )
+                : emptyView(
+                    'Start with one artist',
+                    'Explore grows out from the artists you follow.',
+                    h,
+                    h.a(
+                      [h.Href(followingRouter()), h.Class('key key-signal')],
+                      ['+ Add an artist'],
+                    ),
+                  ),
+            ],
+          ),
+        onNonEmpty: () =>
+          h.div(
+            [],
+            [
+              hopSection(model, 'Neighbors of who you follow', hopOne, h),
+              hopSection(model, 'Two hops out', hopTwo, h),
+            ],
+          ),
+      }),
+      dockView(
+        isPlayerActive,
+        [
+          h.button(
+            [
+              h.Type('button'),
+              h.Class('key flex-1'),
+              h.OnClick(Message.ClickedRefreshSites()),
+            ],
+            ['↻ Walk the ring again'],
+          ),
+        ],
+        h,
+      ),
+    ],
+  )
+}

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Universal links (/m, /c, /locker) and passkeys shared with the web
+	     app. Both are verified against
+	     https://tapes.audetic.link/.well-known/apple-app-site-association,
+	     which lists this app once APPLE_TEAM_ID is set. Needs a paid Apple
+	     developer team: a personal team can't sign this entitlement. -->
+	<key>com.apple.developer.associated-domains</key>
+	<array>
+		<string>applinks:tapes.audetic.link</string>
+		<string>webcredentials:tapes.audetic.link</string>
+	</array>
+</dict>
+</plist>

@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # check:migrations compares against the latest v* tag.
+          fetch-depth: 0
+
+      - uses: oven-sh/setup-bun@v2
+
+      # Alchemy (imported by the typecheck) needs Node 24.11+.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - run: bun install --frozen-lockfile
+      - run: bunx oxfmt --check
+      - run: bun run typecheck
+      # lint patches the oxlint binaries in node_modules (effect-tsgo patch); this works on a fresh install.
+      - run: bun run lint
+      - run: bun run test
+      - run: bun run build
+      - run: bun run check:migrations
+      # The vendored @audetic/open-doors must match its lock (packages/README.md).
+      - run: bun run check:open-doors
+
+  android:
+    # The Capacitor shell: the web build copied into the Android project,
+    # built as a debug APK anyone can sideload to try.
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: gradle
+
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bunx cap sync android
+
+      - name: Build the debug APK
+        working-directory: android
+        run: ./gradlew assembleDebug --no-daemon
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: audetic-tapes-debug-apk
+          path: android/app/build/outputs/apk/debug/*.apk
+          if-no-files-found: error
+          retention-days: 14

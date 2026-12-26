@@ -1,0 +1,8 @@
+{
+  "repository": "https://github.com/silvabyte/AudeticTakes",
+  "path": "packages/open-doors",
+  "ref": "open-doors",
+  "commit": "65efbd4aabea6c50e0a73d4d907cef549a3953e3",
+  "sha256": "d126985fe43f8976c12cd5156d9e9c3061d227dd5ed8122544789ec0da38fb2e",
+  "note": "Vendored from the open-doors branch (Takes v0.4.0 Open Doors), not yet merged to main upstream. Re-sync from main once it lands."
+}

@@ -1,0 +1,56 @@
+# Agent Development Notes
+
+This is a Foldkit app. Read [`FOLDKIT.md`](./FOLDKIT.md) before writing any code in this project. It covers the architecture, the APIs, and the conventions the project is built on.
+
+Foldkit owns `FOLDKIT.md` and replaces it whole on upgrade. This file is yours. Anything you want an agent to know about this project goes below, where an upgrade won't touch it.
+
+`FOLDKIT.md` reads the line below to decide whether it has already offered to vendor the Foldkit source. Leave it in place.
+
+subtree_prompted: false
+
+## Project Notes
+
+Audetic Tapes is the fan app of the Audetic suite: one deployment (`tapes.audetic.link`) for every fan, reading every artist's Audetic Takes site through Open Doors. Audio always streams from the artist's site; Tapes never hosts, copies or proxies music.
+
+### Vocabulary
+
+- **Shelf**: everything a fan keeps: Following (artists, by site origin), Library (saved songs), Tapes (collected), Mixes (made or received). Stored as an op log on the device (`src/shared/shelf.ts`).
+- **Op**: one change to one shelf key (`follow <origin>`, `save <origin> <songId>`, `tape <ref>`, `mix <id>`, `pref <name>`), stamped with a hybrid logical clock (`src/shared/hlc.ts`). Merging keeps the newest op per key; ties break by device id.
+- **Tape**: a collected album, single, Evolution tape (TK 01 → TK n, Takes v0.5) or mix, named by a **tape ref** (`src/shared/tapeRef.ts`). Shown as a cassette with a **J-card** (artist, title, track list, shell colour).
+- **Mix**: a fan's playlist across sites, encoded as an M1 **mix code** carried in the URL fragment (`/m#<code>`, `src/shared/mix.ts`). It names songs, never takes.
+- **Locker**: E2E-encrypted sync. One random secret per Locker; lockerId, write token and encryption key derive from it (`src/shared/lockerCrypto.ts`).
+- **Relay**: the Worker routes at `/l/*` that store a Locker's encrypted batches and snapshot (`src/worker/relay.ts`, protocol in `src/shared/locker.ts`).
+- **Slot**: a passkey's copy of the Locker secret, wrapped with that passkey's WebAuthn PRF output, stored on the relay under the passkey's user handle.
+- **Locker card**: the printable recovery code (Crockford base32 + check symbol).
+
+### Layout
+
+- `src/shared/` is pure code shared by the app and the Worker: op log, clock, mix codec, tape refs, origins, Locker protocol and crypto. Change the relay protocol here first.
+- `src/worker/` is the Cloudflare Worker: static assets with the SPA fallback, the relay (`/l/*`, D1) and `/.well-known/apple-app-site-association` + `assetlinks.json`. It is not Foldkit code.
+- `packages/open-doors/` is `@audetic/open-doors`, vendored byte-for-byte from Audetic Takes. Never edit it here (`bun run check:open-doors` fails); see `packages/README.md`.
+- `android/` and `ios/` are the Capacitor shells. Audio stays in the WebView (`<audio>` + Media Session), per the Phase 0 spike; keep the player's audio behind its ManagedResource so a native path could replace it without touching update logic.
+- `migrations/` holds the relay's D1 SQL.
+
+### Running
+
+- `bun run dev` runs `alchemy dev` with local state (no Cloudflare account) at http://localhost:1337, with `TAPES_DOMAIN` empty. Alchemy needs Node 24.11+ or 22.22+.
+- `bun run deploy` deploys the `production` stage (state in Cloudflare), the same one the Deploy workflow updates.
+- `bun run cap:sync` builds the web app and copies it into the native shells.
+
+### Shipping rules
+
+- **Keep `main` releasable.** Every push that passes CI deploys tapes.audetic.link and cuts a release (`scripts/release.ts`). Never bump the version or tag by hand.
+- **Put fan-facing notes under `## [Unreleased]`** in `CHANGELOG.md` in the same change. `### Added`, `### Changed`, `### Deprecated` or `### Removed` make a minor release, anything else a patch.
+- **Migrations are append-only.** `bun run check:migrations` enforces it against the last tag.
+- **Relay protocol changes are additive.** Old app versions stay installed on phones for months. Add routes and fields; never change what an existing one means. Bump `PROTOCOL_VERSION` in `src/shared/locker.ts` when a client may need to detect a new capability.
+- **Never store plaintext fan data on the relay.** Everything about a shelf is encrypted on the device before it is sent. The relay must not log locker ids, bodies or IPs (per-request invocation logs are off in `alchemy.run.ts`).
+- **Mix codes and shelf values are forward-compatible.** Readers skip unknown mix record kinds, shelf keys and JSON fields instead of failing; keep it that way.
+- **Open Doors is read leniently.** Treat fields an older Takes site doesn't send as absent, not as errors. Contract changes go to Audetic Takes first.
+
+### One domain
+
+Everything lives on **`tapes.audetic.link`**: the app, the relay at `/l/*` and the app link files. Never move the relay to another host (no `locker.` subdomain): passkeys are bound to their RP ID, and the RP ID is permanent once fans have created passkeys.
+
+## Layout rules (Teenage Engineering-style device face)
+
+Carried over from Audetic Takes. Every screen is laid out like a device: a **display** (dark `lcd` panel, here the tape deck) at the top holds identity and status and takes the spare height; the **content** scrolls in the middle (the shelf of spines, a tape's tracks); the **primary action** (▶ or **Collect**) stays docked at the bottom in thumb reach (sticky, and it steps aside when the player bar is showing). Secondary actions (Share, Mix +) go in the display's top corner. Keep type small and dense, labels in mono caps, no decorative space that pushes actions below the fold. Never use a native `<select>` for pickers: use `@foldkit/ui/listbox` styled as an `lcd` panel.
