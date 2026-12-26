@@ -300,7 +300,9 @@ try {
     join(worktree, 'package.json'),
     setPackageVersion(packageJson, version) + '\n',
   )
-  writeFileSync(join(worktree, 'CHANGELOG.md'), nextChangelog + '\n')
+  // NOTE: trimEnd so the file always ends in one newline, as oxfmt (and
+  // so CI's format check) expects, even with no link references below.
+  writeFileSync(join(worktree, 'CHANGELOG.md'), nextChangelog.trimEnd() + '\n')
   git(['add', 'package.json', 'CHANGELOG.md'], worktree)
   // A merge that set both by hand is tagged as it is.
   if (!gitOk(['-C', worktree, 'diff', '--cached', '--quiet'])) {

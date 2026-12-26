@@ -18,4 +18,3 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - An Inbox of what's new from the artists you follow, and Explore, which shows you the artists your artists recommend, and theirs.
 - The Locker: your shelf on all your devices, end-to-end encrypted. Unlock it with Face ID, Touch ID or your phone's passkey, pair a new device by scanning a code, and print a Locker card to recover it. Nobody else can read your shelf, including us.
 - Install Tapes from your browser to your home screen, and open mix and collect links straight in the app.
-
