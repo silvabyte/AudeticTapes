@@ -3,10 +3,12 @@ import { describe, expect, test } from 'vitest'
 
 import { decodeCatalog } from '@audetic/open-doors'
 
+import catalogV05 from '../packages/open-doors/fixtures/catalog-v0.5.json' with { type: 'json' }
 import catalogJson from '../packages/open-doors/fixtures/catalog.json' with { type: 'json' }
+import manifestV05 from '../packages/open-doors/fixtures/manifest-v0.5.json' with { type: 'json' }
 import manifestFixture from '../packages/open-doors/fixtures/manifest.json' with { type: 'json' }
 import { readCatalogEvolution } from './evolution'
-import { readCard, toSite } from './site'
+import { readCard, toSite, withoutLenientFields } from './site'
 
 const origin = 'https://wrens.example'
 const catalogFixture = decodeCatalog(catalogJson)
@@ -135,5 +137,76 @@ describe('a site with Evolution', () => {
     const site = toSite(origin, Option.none(), catalogFixture)
     expect(site.evolution).toBe(false)
     expect(site.neighbors).toEqual([])
+  })
+})
+
+describe('the Takes v0.5 contract fixtures', () => {
+  test('the manifest’s neighbors and Evolution flag', () => {
+    const card = Option.getOrThrow(readCard(manifestV05.url, manifestV05))
+    expect(card.neighbors).toEqual([
+      { origin: 'https://mara.band', name: 'Mara' },
+      { origin: 'https://lowtide.workers.dev', name: 'Low Tide' },
+    ])
+    expect(card.evolution).toBe(true)
+    expect(card.maybeSoftwareVersion).toEqual(Option.some('0.5.0'))
+  })
+
+  test('the catalog’s Evolution, oldest take first', () => {
+    const site = toSite(
+      manifestV05.url,
+      readCard(manifestV05.url, manifestV05),
+      decodeCatalog(withoutLenientFields(catalogV05)),
+      readCatalogEvolution(catalogV05),
+    )
+    const harbor = site.albums[0]?.tracks[0]
+    expect(harbor?.evolution).toMatchObject([
+      {
+        takeId: 'take-1',
+        number: 1,
+        maybeLinerNote: Option.some(
+          'Voice memo on the ferry, first verse only.',
+        ),
+        isPrimary: false,
+      },
+      { takeId: 'take-3', number: 3, isPrimary: true },
+    ])
+    expect(site.singles[0]?.evolution).toEqual([])
+  })
+
+  test('a malformed take or neighbor costs only itself, not the site', () => {
+    const broken = {
+      ...catalogV05,
+      neighbors: [{ origin: 42 }],
+      singles: [
+        {
+          ...catalogV05.singles[0],
+          evolution: [{ takeId: 'take-9', number: 'nine', recordedAt: null }],
+        },
+      ],
+    }
+    expect(() => decodeCatalog(broken)).toThrow()
+    const catalog = decodeCatalog(withoutLenientFields(broken))
+    expect(catalog.singles).toHaveLength(1)
+    expect(readCatalogEvolution(broken).get('song-3')).toMatchObject([
+      { takeId: 'take-9', number: 1 },
+    ])
+  })
+})
+
+describe('names from a manifest', () => {
+  test('are one clean line, never disguised by bidi or control characters', () => {
+    const card = Option.getOrThrow(
+      readCard(
+        origin,
+        manifest({
+          name: 'Wrens\u202E\n  official',
+          neighbors: [{ origin: 'https://moth.example', name: '\u0007 ' }],
+        }),
+      ),
+    )
+    expect(card.name).toBe('Wrens official')
+    expect(card.neighbors).toEqual([
+      { origin: 'https://moth.example', name: 'moth.example' },
+    ])
   })
 })

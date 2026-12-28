@@ -583,7 +583,26 @@ const enterRoute = (
       ]),
     Mixes: () =>
       ensureSites(withPage(routed, Page.Mixes()), shelfOrigins(shelf)),
-    Collect: ({ site, song }) => enterSite(site, song),
+    // NOTE: Unknown `tape` values (from a newer Takes) open the site, as a
+    // link without one would.
+    Collect: ({ site, song, tape }) =>
+      Option.match(
+        Option.flatMap(
+          Option.filter(tape, kind => kind === 'evolution'),
+          () => Option.all({ origin: normalizeOrigin(site), songId: song }),
+        ),
+        {
+          onNone: () => enterSite(site, song),
+          onSome: ({ origin, songId }) =>
+            ensureSites(
+              withPage(
+                routed,
+                Page.Tape({ tape: Tape.Evolution({ origin, songId }) }),
+              ),
+              [origin],
+            ),
+        },
+      ),
     Site: ({ site, song }) => enterSite(site, song),
     Tape: ({ ref }) =>
       Option.match(parseRef(ref), {

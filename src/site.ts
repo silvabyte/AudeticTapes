@@ -12,6 +12,7 @@ import {
   catalogPath,
   decodeCatalog,
   manifestPath,
+  siteName,
   songAudioPath,
   songPagePath,
   takeAudioPath,
@@ -107,6 +108,8 @@ const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
 const text = (value: unknown): Option.Option<string> =>
   typeof value === 'string' ? Option.some(value) : Option.none()
 
+const hostOf = (origin: string): string => origin.replace(/^https?:\/\//, '')
+
 // NOTE: A site's neighbors are other sites, named by origin. Entries Tapes
 // can't read, and the site listing itself, are skipped; duplicates count once.
 const readNeighbors = (
@@ -127,12 +130,9 @@ const readNeighbors = (
               ),
               neighborOrigin => ({
                 origin: neighborOrigin,
-                name: Option.getOrElse(
-                  Option.filter(
-                    text(entry['name']),
-                    name => name.trim() !== '',
-                  ),
-                  () => neighborOrigin.replace(/^https?:\/\//, ''),
+                name: siteName(
+                  Option.getOrElse(text(entry['name']), () => ''),
+                  hostOf(neighborOrigin),
                 ),
               }),
             )
@@ -141,6 +141,44 @@ const readNeighbors = (
     ),
     (a, b) => a.origin === b.origin,
   )
+}
+
+// NOTE: The contract's schemas check Takes v0.5's `evolution` (per track) and
+// `neighbors` strictly. Tapes reads those leniently itself (readCatalogEvolution,
+// the manifest's neighbors), so they're dropped before the strict decode: one
+// malformed take must cost that take, not the whole site.
+const omit = (
+  record: Readonly<Record<string, unknown>>,
+  keys: ReadonlyArray<string>,
+): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(record).filter(([key]) => !keys.includes(key)),
+  )
+
+const withoutKeys = (value: unknown, keys: ReadonlyArray<string>): unknown =>
+  isRecord(value) ? omit(value, keys) : value
+
+const withoutEvolution = (tracks: unknown): unknown =>
+  globalThis.Array.isArray(tracks)
+    ? tracks.map(track => withoutKeys(track, ['evolution']))
+    : tracks
+
+export const withoutLenientFields = (json: unknown): unknown => {
+  if (!isRecord(json)) {
+    return json
+  }
+  const albums = json['albums']
+  return {
+    ...omit(json, ['neighbors']),
+    albums: globalThis.Array.isArray(albums)
+      ? albums.map(entry =>
+          isRecord(entry)
+            ? { ...entry, tracks: withoutEvolution(entry['tracks']) }
+            : entry,
+        )
+      : albums,
+    singles: withoutEvolution(json['singles']),
+  }
 }
 
 export const readCard = (
@@ -154,9 +192,11 @@ export const readCard = (
   if (software['name'] !== SOFTWARE_NAME) {
     return Option.none()
   }
+  // NOTE: Names are cleaned (one line, no control or bidi characters) before
+  // Tapes shows them: a hostile manifest could otherwise disguise itself.
   return Option.map(text(json['name']), name => ({
     origin,
-    name,
+    name: siteName(name, hostOf(origin)),
     tagline: Option.getOrElse(text(json['tagline']), () => ''),
     maybeCatalogUrl: text(json['catalog']),
     neighbors: readNeighbors(origin, json['neighbors']),
@@ -173,7 +213,7 @@ export const toSite = (
 ): Site => ({
   origin,
   name: Option.match(maybeCard, {
-    onNone: () => catalog.profile.name,
+    onNone: () => siteName(catalog.profile.name, hostOf(origin)),
     onSome: card => card.name,
   }),
   tagline: catalog.profile.tagline,
@@ -265,7 +305,7 @@ export const loadSite = (origin: string): Effect.Effect<Site, string> =>
           ),
         )
         const catalog = yield* Effect.try({
-          try: () => decodeCatalog(json),
+          try: () => decodeCatalog(withoutLenientFields(json)),
           catch: () => 'This site’s catalog couldn’t be read.',
         })
         return toSite(origin, maybeCard, catalog, readCatalogEvolution(json))

@@ -119,6 +119,34 @@ describe('links opened before the app is ready', () => {
   })
 })
 
+describe('collect links', () => {
+  const collect = (query: string) =>
+    booted(`https://tapes.audetic.link/c?${query}`)
+
+  test('a link to a song’s Evolution opens its Evolution tape', () => {
+    const { page } = collect(
+      'site=https%3A%2F%2Fwrens.example&song=s1&tape=evolution',
+    )
+    expect(page).toMatchObject({
+      _tag: 'Tape',
+      tape: {
+        _tag: 'Evolution',
+        origin: 'https://wrens.example',
+        songId: 's1',
+      },
+    })
+  })
+
+  test('a tape kind Tapes doesn’t know, or no song, opens the site', () => {
+    expect(
+      collect('site=https%3A%2F%2Fwrens.example&song=s1&tape=remixes').page,
+    ).toMatchObject({ _tag: 'Site', origin: 'https://wrens.example' })
+    expect(
+      collect('site=https%3A%2F%2Fwrens.example&tape=evolution').page,
+    ).toMatchObject({ _tag: 'Site', origin: 'https://wrens.example' })
+  })
+})
+
 describe('shelf edits', () => {
   test('following an artist records the edit on the device', () => {
     const ops = opsOf([Edit.Follow({ origin: wrens, name: 'Wrens' })])

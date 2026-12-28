@@ -12,8 +12,13 @@ export const AppRoute = defineRouteUnion({
   Inbox: {},
   Explore: {},
   Mixes: {},
-  // An artist's site. Collect links from Takes (/c?site=&song=) land here.
-  Collect: { site: Schema.String, song: Schema.Option(Schema.String) },
+  // An artist's site. Collect links from Takes (/c?site=&song=) land here;
+  // with &tape=evolution (Takes v0.5), on that song's Evolution tape.
+  Collect: {
+    site: Schema.String,
+    song: Schema.Option(Schema.String),
+    tape: Schema.Option(Schema.String),
+  },
   Site: { site: Schema.String, song: Schema.Option(Schema.String) },
   Tape: { ref: Schema.String },
   // A mix link. The mix itself rides in the URL fragment (/m#<code>).
@@ -51,9 +56,15 @@ const SiteQuery = Schema.Struct({
   song: Schema.OptionFromOptionalKey(Schema.String),
 })
 
+const CollectQuery = Schema.Struct({
+  site: Schema.String,
+  song: Schema.OptionFromOptionalKey(Schema.String),
+  tape: Schema.OptionFromOptionalKey(Schema.String),
+})
+
 export const collectRouter = pipe(
   literal(collectPath.slice(1)),
-  Route.query(SiteQuery),
+  Route.query(CollectQuery),
   Route.mapTo(AppRoute.Collect),
 )
 
