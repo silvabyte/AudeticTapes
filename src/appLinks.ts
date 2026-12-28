@@ -9,11 +9,24 @@ import { Effect, Option, Queue, Stream } from 'effect'
 import { DEFAULT_TAPES_URL } from '@audetic/open-doors'
 import { App } from '@capacitor/app'
 
+// The app's own URL scheme, for opening a screen without a verified
+// universal link: the iOS Simulator and builds signed without the Apple
+// team, `adb shell am start`, and the iOS CI screenshots.
+// audetic-tapes://explore opens /explore; audetic-tapes://c?site=… a site.
+export const APP_SCHEME = 'audetic-tapes:'
+
+const schemePath = (url: URL): string =>
+  `/${url.host}${url.pathname}`.replace(/\/+$/, '').replace(/^$/, '/') +
+  `${url.search}${url.hash}`
+
 // The in-app path (with query and fragment) for a link to Tapes, or None for
 // anything else.
 export const appPathOf = (href: string): Option.Option<string> => {
   try {
     const url = new URL(href)
+    if (url.protocol === APP_SCHEME) {
+      return Option.some(schemePath(url))
+    }
     return url.origin === new URL(DEFAULT_TAPES_URL).origin
       ? Option.some(`${url.pathname}${url.search}${url.hash}`)
       : Option.none()

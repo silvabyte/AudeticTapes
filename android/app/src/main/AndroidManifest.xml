@@ -38,6 +38,16 @@
                 <data android:path="/locker" />
             </intent-filter>
 
+            <!-- The app's own scheme (audetic-tapes://explore,
+                 audetic-tapes://site?site=…) for testing without a verified
+                 App Link, e.g. `adb shell am start -d audetic-tapes://…`. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="audetic-tapes" />
+            </intent-filter>
+
         </activity>
 
         <!-- Plays Tapes in the background with the media notification and

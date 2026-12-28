@@ -1,10 +1,11 @@
 // Explore: the webring, two hops out from the artists a fan follows. Each
 // Takes site lists its own neighbors; Tapes walks them on the device.
 
-import { Array, Option } from 'effect'
+import { Array, Option, Record } from 'effect'
+import { AsyncData } from 'foldkit'
 import { Html, HtmlBuilder } from 'foldkit/html'
 
-import { type ExploreSite, exploreSites } from '../derive'
+import { type ExploreSite, exploreSites, loadedSite } from '../derive'
 import { plural } from '../format'
 import { Message } from '../message'
 import { type Model } from '../model'
@@ -18,9 +19,19 @@ type H = HtmlBuilder<Message>
 
 const nameOf = (model: Model, origin: string): string => {
   const { shelf } = viewContext(model)
-  return Option.match(
-    Array.findFirst(shelf.following, follow => follow.origin === origin),
-    { onNone: () => hostOf(origin), onSome: follow => follow.name },
+  return Option.getOrElse(
+    Option.firstSomeOf([
+      Option.map(
+        Array.findFirst(shelf.following, follow => follow.origin === origin),
+        follow => follow.name,
+      ),
+      Option.map(loadedSite(model.sites, origin), site => site.name),
+      Option.map(
+        Option.flatMap(Record.get(model.cards, origin), AsyncData.getData),
+        card => card.name,
+      ),
+    ]),
+    () => hostOf(origin),
   )
 }
 

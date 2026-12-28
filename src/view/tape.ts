@@ -182,7 +182,7 @@ const cardHeader = (
 ): ReadonlyArray<Html> => [
   h.div(
     [h.Class('flex items-start justify-between gap-3')],
-    [h.p([h.Class('label pt-1')], [kind]), corner],
+    [h.p([h.Class('label min-w-0 truncate pt-1')], [kind]), corner],
   ),
   h.h1([h.Class('marker mt-1 text-3xl leading-tight break-words')], [title]),
   byline,

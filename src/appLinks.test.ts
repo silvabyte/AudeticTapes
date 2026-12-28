@@ -15,6 +15,19 @@ describe('links that open the native app', () => {
     ).toEqual(Option.some('/c?site=https%3A%2F%2Fwrens.example&song=s1'))
   })
 
+  test('the app’s own scheme opens the same places', () => {
+    expect(appPathOf('audetic-tapes://explore')).toEqual(
+      Option.some('/explore'),
+    )
+    expect(
+      appPathOf('audetic-tapes://site?site=http%3A%2F%2Flocalhost%3A8701'),
+    ).toEqual(Option.some('/site?site=http%3A%2F%2Flocalhost%3A8701'))
+    expect(appPathOf('audetic-tapes://m#M1abc')).toEqual(
+      Option.some('/m#M1abc'),
+    )
+    expect(appPathOf('audetic-tapes://')).toEqual(Option.some('/'))
+  })
+
   test('anything else is ignored', () => {
     expect(appPathOf('https://evil.example/m#M1abc')).toEqual(Option.none())
     expect(appPathOf('http://tapes.audetic.link/m')).toEqual(Option.none())

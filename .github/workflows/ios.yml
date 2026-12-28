@@ -1,6 +1,7 @@
-# Builds the iOS shell for the Simulator, unsigned, on demand. It never runs
-# on its own and never blocks a merge: signed builds need the Apple team and
-# a Mac with Xcode (see the README's "Native apps").
+# Builds the iOS shell for the Simulator, unsigned, and runs it there, on
+# demand (scripts/ios-sim.sh). It never runs on its own and never blocks a
+# merge: signed builds need the Apple team and a Mac with Xcode (see the
+# README's "Native apps").
 name: iOS (manual)
 
 on:
@@ -21,20 +22,18 @@ jobs:
         with:
           node-version: 24
 
-      - run: bun install --frozen-lockfile
-      - run: bun run build
-      - run: bunx cap sync ios
+      # Builds unsigned, boots an iPhone simulator, installs and launches
+      # the app, then opens Explore through the app's own scheme and takes
+      # a screenshot. Same script Mat runs on the Mac.
+      - name: Build and run in the Simulator
+        env:
+          OPEN_URL: audetic-tapes://explore
+          SCREENSHOT: ${{ runner.temp }}/tapes-simulator.png
+        run: scripts/ios-sim.sh
 
-      - name: Build for the Simulator (unsigned)
-        working-directory: ios/App
-        run: |
-          set -o pipefail
-          xcodebuild \
-            -project App.xcodeproj \
-            -scheme App \
-            -configuration Debug \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -derivedDataPath build \
-            CODE_SIGNING_ALLOWED=NO \
-            build
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: tapes-simulator
+          path: ${{ runner.temp }}/tapes-simulator.png
+          if-no-files-found: warn
