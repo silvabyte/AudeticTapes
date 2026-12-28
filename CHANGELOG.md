@@ -8,6 +8,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added
+
+- Save a tape for offline. Tap **⤓ Save offline** on any tape or mix and it plays without a connection, even when the artist's site is down. Nothing downloads unless you ask, and the shelf's **On this device** panel shows what's saved and how much room it takes.
+- Evolution tapes. When an artist shares how a song grew (Audetic Takes v0.5), collect its Evolution tape: every take from TK 01 to the released one, with the artist's notes. Your Inbox tells you when a new take appears.
+- In the Android app, Tapes keeps playing with the screen off and shows its controls on the lock screen, in the notification and on Bluetooth headphones and car stereos: play, pause, seek, next and previous.
+- Explore shows each artist's tagline, which artists list each other back, and which ones it couldn't reach.
+
+### Changed
+
+- Explore reads only each artist's front page (their Open Doors manifest) to walk the webring, so it opens faster and asks less of every artist's site.
+
+### Fixed
+
+- Mix, collect and Locker links open in the app when it's installed, including the link that launched it.
+
 ## [0.2.1] - 2026-12-26
 
 ### Fixed

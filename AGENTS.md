@@ -28,8 +28,12 @@ Audetic Tapes is the fan app of the Audetic suite: one deployment (`tapes.audeti
 - `src/shared/` is pure code shared by the app and the Worker: op log, clock, mix codec, tape refs, origins, Locker protocol and crypto. Change the relay protocol here first.
 - `src/worker/` is the Cloudflare Worker: static assets with the SPA fallback, the relay (`/l/*`, D1) and `/.well-known/apple-app-site-association` + `assetlinks.json`. It is not Foldkit code.
 - `packages/open-doors/` is `@audetic/open-doors`, vendored byte-for-byte from Audetic Takes. Never edit it here (`bun run check:open-doors` fails); see `packages/README.md`.
-- `android/` and `ios/` are the Capacitor shells. Audio stays in the WebView (`<audio>` + Media Session), per the Phase 0 spike; keep the player's audio behind its ManagedResource so a native path could replace it without touching update logic.
+- `android/` and `ios/` are the Capacitor shells. Android plays natively (Media3 `PlaybackService`, `TapesAudioPlugin`); iOS keeps the WebView's `<audio>` + Media Session, per the Phase 0 spike. Keep audio behind the `AudioOutput` ManagedResource so update logic never knows which one runs.
 - `migrations/` holds the relay's D1 SQL.
+- `src/audio/` is the player's audio seam: `AudioOutput` (`output.ts`) with a web implementation (`<audio>` + Media Session) and a native one that talks to the `TapesAudio` Capacitor plugin (Android, Media3). `player.ts` only sees `AudioEvent`s; lock-screen buttons arrive as `Remote*` events.
+- `src/offline/store.ts` keeps saved tapes: track lists in IndexedDB, audio in IndexedDB (web/iOS) or app files via the plugin (Android). Downloads only start from a fan's tap, one tape at a time (`update.ts`, `continueSaving`).
+- `src/evolution.ts` and `readCard` in `src/site.ts` read Takes v0.5 fields leniently and outside the contract's strict decode (see `withoutLenientFields`): a malformed take or neighbor costs only itself.
+- `bun run dev:takes` (`scripts/fake-takes.ts`) serves three fake Takes v0.5 sites on :8701–8703 for trying Evolution, neighbors and offline saves. `scripts/ios-sim.sh` runs the iOS app in the Simulator.
 
 ### Running
 

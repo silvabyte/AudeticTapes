@@ -14,10 +14,12 @@ Every artist on Audetic Takes runs their own site, on their own Cloudflare accou
 | **Mixes**     | Mixtapes you made or were sent. They mix songs from any artists you like.                                                                                            |
 | **Inbox**     | What's new from the artists you follow: new releases, and teasers that just went live. Worked out on your device from their catalogs.                                |
 | **Explore**   | Artists list their neighbors (a webring). Explore walks two hops out from the artists you follow, on your device, with no central index.                             |
+| **Evolution** | Some songs come with their earlier takes (Takes v0.5). Collect a song's Evolution tape to hear it grow, TK 01 to now, with the artist's liner notes.                 |
+| **Offline**   | Save any tape to your device to play it without a connection. Only when you ask, one tape at a time; remove it from the shelf's **On this device** panel.            |
 
 ### Links
 
-- **Collect links** come from artists' sites: `https://tapes.audetic.link/c?site=<artist site>` opens that artist, ready to follow, and `&song=<songId>` opens one song, ready to save.
+- **Collect links** come from artists' sites: `https://tapes.audetic.link/c?site=<artist site>` opens that artist, ready to follow, `&song=<songId>` opens one song, ready to save, and `&song=<songId>&tape=evolution` opens that song's Evolution tape, ready to collect.
 - **Mix links** carry the whole mix: `https://tapes.audetic.link/m#<code>`. The mix lives in the part after `#`, which browsers never send to any server, so nobody stores it, Tapes included. Share it as a link or a QR code. Whoever opens it can play it, collect it, or make their own copy ("pass the aux"); the copy remembers who handed it on.
 
 A mix names songs, not recordings, so it keeps playing the artist's current version of each song. Everything resolves when you press play: a song the artist takes down stops playing in every mix.
@@ -90,7 +92,7 @@ bun install
 bun run dev        # app + relay at http://localhost:1337, no Cloudflare account needed
 ```
 
-`bun run dev` keeps its state on disk and serves everything from one local Worker, the same way production does. To try it with real music, run an Audetic Takes site locally too and paste its address (`http://localhost:…`) into **Follow**.
+`bun run dev` keeps its state on disk and serves everything from one local Worker, the same way production does. To try it with music, either run an Audetic Takes site locally, or `bun run dev:takes`, which serves three small fake Takes v0.5 sites (with Evolution and neighbors) on `http://localhost:8701`–`8703` (it needs `ffmpeg` to make their tones). Paste an address into **Follow**.
 
 The checks CI runs:
 
@@ -145,11 +147,45 @@ Every push to `main` that passes CI also cuts a release (`Release vX.Y.Z`, tag a
 
 ## Native apps
 
-`android/` and `ios/` are [Capacitor](https://capacitorjs.com) shells around the same app. Music plays through the WebView's `<audio>`, with Media Session for the lock screen: the Phase 0 spike found this keeps playing in the background and while locked (iOS Simulator), and Android plays WebM/Opus natively. There is no native audio code.
+`android/` and `ios/` are [Capacitor](https://capacitorjs.com) shells around the same app. The player talks to an `AudioOutput` (`src/audio/`), and each platform supplies one:
 
-- **Android:** `bun run cap:sync`, then open `android/` in Android Studio, or `cd android && ./gradlew assembleDebug`. CI builds a debug APK on every push (the `audetic-tapes-debug-apk` artifact).
-- **iOS:** needs a Mac with Xcode and a paid Apple developer team (associated domains can't be signed by a personal team). `bun run cap:sync`, open `ios/App/App.xcodeproj`, pick the team, run. The **iOS (manual)** workflow builds an unsigned Simulator build on demand.
+| Platform    | Audio                                                                                                                                                                                                                                                                                     | Offline tapes                                                                 |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| **Android** | Native: Media3 ExoPlayer in a `MediaSessionService` (`android/app/src/main/java/link/audetic/tapes/audio/`). Background playback, the media notification, lock-screen and Bluetooth controls (play, pause, seek, next, previous), audio focus, and pausing when headphones are unplugged. | App-private files, one per recording (`offline-audio/`), 512 MB cap per file. |
+| **iOS**     | The WebView's `<audio>` with Media Session (the Phase 0 spike: it keeps playing in the background and while locked), and an `AVAudioSession` playback category.                                                                                                                           | IndexedDB in the WebView.                                                     |
+| **Web**     | `<audio>` with Media Session.                                                                                                                                                                                                                                                             | IndexedDB (and the browser is asked to keep it).                              |
+
+Saving a tape for offline is always the fan's choice (**⤓ Save offline** on the tape); nothing downloads by itself. It needs the artist's site to allow CORS on its audio, which Takes does.
+
+### Android
+
+```sh
+bun run cap:sync
+cd android && ./gradlew assembleDebug      # android/app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+CI builds a debug APK on every push (the `audetic-tapes-debug-apk` artifact). Debug builds allow plain `http://` to `localhost`/`10.0.2.2`, so with `bun run dev:takes` and `adb reverse tcp:8701 tcp:8701` (and 8702, 8703) a phone can read the fake Takes sites. Open a screen straight from the shell:
+
+```sh
+adb shell am start -a android.intent.action.VIEW -d 'audetic-tapes://c?site=http%3A%2F%2Flocalhost%3A8701' link.audetic.tapes
+```
+
+### iOS Simulator
+
+On a Mac with Xcode, no Apple developer account needed (the build is unsigned):
+
+```sh
+scripts/ios-sim.sh                                  # newest iPhone simulator
+SIMULATOR="iPhone 17" OPEN_URL="audetic-tapes://explore" scripts/ios-sim.sh
+```
+
+It installs dependencies, builds the web app, syncs the shell, builds for the Simulator, boots it, installs and launches the app. The **iOS (manual)** workflow runs the same script on a GitHub macOS runner and uploads a screenshot. A build for a real iPhone needs a paid Apple developer team (associated domains can't be signed by a personal team): open `ios/App/App.xcodeproj`, pick the team, run.
+
+### Links into the app
+
 - **Universal links and shared passkeys** (`/m`, `/c` and `/locker` open the app; passkeys work in both) need `APPLE_TEAM_ID` and `ANDROID_SHA256_FINGERPRINTS` set before the next deploy. Until then the files are served, listing no app.
+- **`audetic-tapes://<path>`** opens the same screens without a verified link (Simulator, debug builds, `adb`): `audetic-tapes://explore`, `audetic-tapes://m#<code>`.
 
 ## The Open Doors contract
 
