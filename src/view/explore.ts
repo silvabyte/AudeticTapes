@@ -29,7 +29,11 @@ const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
   const followed = isFollowing(shelf, site.origin)
   return h.keyed('li')(
     site.origin,
-    [h.Class('flex items-center gap-3 py-2.5')],
+    [
+      h.Class(
+        `flex items-center gap-3 py-2.5 ${site.status === 'Unreachable' ? 'opacity-60' : ''}`,
+      ),
+    ],
     [
       h.a(
         [h.Href(siteHref(site.origin)), h.Class('min-w-0 flex-1')],
@@ -49,6 +53,9 @@ const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
                 : h.empty,
             ],
           ),
+          site.tagline === ''
+            ? h.empty
+            : h.p([h.Class('truncate text-xs text-ink-soft')], [site.tagline]),
           h.p(
             [h.Class('truncate font-mono text-[11px] text-ink-faint')],
             [
@@ -62,17 +69,30 @@ const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
       ),
       followed
         ? h.span([h.Class('label px-2 text-go')], ['Following'])
-        : h.button(
-            [
-              h.Type('button'),
-              h.Class('key shrink-0'),
-              h.AriaLabel(`Follow ${site.name}`),
-              h.OnClick(
-                Message.ClickedFollow({ origin: site.origin, name: site.name }),
-              ),
-            ],
-            ['+ Follow'],
-          ),
+        : site.status === 'Unreachable'
+          ? h.span(
+              [
+                h.Class('label px-2'),
+                h.Title(
+                  'Listed as a neighbor, but it isn’t answering as an Audetic Takes site right now.',
+                ),
+              ],
+              ['Can’t reach'],
+            )
+          : h.button(
+              [
+                h.Type('button'),
+                h.Class('key shrink-0'),
+                h.AriaLabel(`Follow ${site.name}`),
+                h.OnClick(
+                  Message.ClickedFollow({
+                    origin: site.origin,
+                    name: site.name,
+                  }),
+                ),
+              ],
+              ['+ Follow'],
+            ),
     ],
   )
 }
@@ -100,9 +120,12 @@ const hopSection = (
 
 export const exploreView = (model: Model, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
-  const sites = exploreSites(shelf, model.sites)
+  const sites = exploreSites(shelf, model.sites, model.cards)
   const hopOne = Array.filter(sites, site => site.hop === 1)
   const hopTwo = Array.filter(sites, site => site.hop === 2)
+  const reading = Array.length(
+    Array.filter(sites, site => site.status === 'Reading'),
+  )
   return h.div(
     [h.Class('flex flex-1 flex-col')],
     [
@@ -111,7 +134,11 @@ export const exploreView = (model: Model, h: H): Html => {
           h.p([h.Class('label')], ['Explore']),
           h.p(
             [h.Class('mt-1 text-lg text-deck-ink')],
-            [plural(sites.length, 'neighbor', 'neighbors')],
+            [
+              `${plural(sites.length, 'neighbor', 'neighbors')}${
+                reading > 0 ? ` · reading ${reading}…` : ''
+              }`,
+            ],
           ),
           h.p(
             [h.Class('text-xs text-deck-dim')],

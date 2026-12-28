@@ -1,0 +1,376 @@
+package link.audetic.tapes.audio;
+
+import android.content.ComponentName;
+import android.content.Context;
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.core.content.ContextCompat;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.session.MediaController;
+import androidx.media3.session.SessionToken;
+import com.getcapacitor.JSObject;
+import com.getcapacitor.Plugin;
+import com.getcapacitor.PluginCall;
+import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.CapacitorPlugin;
+import com.google.common.util.concurrent.ListenableFuture;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import link.audetic.tapes.R;
+
+/**
+ * The web app's handle on {@link PlaybackService}: load a song, play, pause,
+ * seek, stop, and hear back what the player and the lock screen did, as
+ * {@code audio} events. Also saves songs for offline listening.
+ *
+ * <p>Speaks to the service through a MediaController, as Media3 recommends,
+ * so the service runs in the foreground (and survives the app going to the
+ * background) exactly while something plays.
+ */
+@CapacitorPlugin(name = "TapesAudio")
+public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.RemoteListener {
+
+    private static final long TIME_EVERY_MS = 500;
+
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final ExecutorService downloads = Executors.newSingleThreadExecutor();
+    private final List<Runnable> whenConnected = new ArrayList<>();
+
+    @Nullable
+    private ListenableFuture<MediaController> connecting;
+
+    @Nullable
+    private MediaController controller;
+
+    @Nullable
+    private byte[] artwork;
+
+    private final Runnable reportTime = new Runnable() {
+        @Override
+        public void run() {
+            MediaController current = controller;
+            if (current == null) {
+                return;
+            }
+            emitTime(current);
+            if (current.isPlaying()) {
+                main.postDelayed(this, TIME_EVERY_MS);
+            }
+        }
+    };
+
+    private final Player.Listener playerListener = new Player.Listener() {
+        @Override
+        public void onIsPlayingChanged(boolean isPlaying) {
+            if (isPlaying) {
+                emit("playing");
+                main.removeCallbacks(reportTime);
+                main.post(reportTime);
+            }
+        }
+
+        @Override
+        public void onPlayWhenReadyChanged(boolean playWhenReady, int reason) {
+            if (!playWhenReady) {
+                MediaController current = controller;
+                if (current != null) {
+                    emitTime(current);
+                }
+                emit("paused");
+            }
+        }
+
+        @Override
+        public void onPlaybackStateChanged(int state) {
+            if (state == Player.STATE_ENDED) {
+                emit("ended");
+            } else if (state == Player.STATE_READY) {
+                MediaController current = controller;
+                if (current != null) {
+                    emitTime(current);
+                }
+            }
+        }
+
+        @Override
+        public void onPlayerError(@NonNull PlaybackException error) {
+            emit("error");
+        }
+
+        @Override
+        public void onPositionDiscontinuity(
+            @NonNull Player.PositionInfo oldPosition,
+            @NonNull Player.PositionInfo newPosition,
+            int reason
+        ) {
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) {
+                MediaController current = controller;
+                if (current != null) {
+                    emitTime(current);
+                }
+                emit("seeked");
+            }
+        }
+    };
+
+    @Override
+    public void load() {
+        QueueForwardingPlayer.setRemoteListener(this);
+    }
+
+    @Override
+    protected void handleOnDestroy() {
+        QueueForwardingPlayer.setRemoteListener(null);
+        main.removeCallbacks(reportTime);
+        if (controller != null) {
+            controller.removeListener(playerListener);
+            controller.release();
+            controller = null;
+        }
+        if (connecting != null) {
+            MediaController.releaseFuture(connecting);
+            connecting = null;
+        }
+        downloads.shutdown();
+    }
+
+    // PLAYBACK
+
+    @PluginMethod
+    public void load(PluginCall call) {
+        String src = call.getString("src");
+        if (src == null || src.isEmpty()) {
+            call.reject("No song to play.");
+            return;
+        }
+        String title = call.getString("title", "");
+        String artist = call.getString("artist", "");
+        String album = call.getString("album", "Audetic Tapes");
+        long durationMs = call.getDouble("durationMs", 0.0).longValue();
+        boolean hasNext = Boolean.TRUE.equals(call.getBoolean("hasNext", false));
+
+        Uri uri = OfflineFiles.isSaved(getContext(), src)
+            ? Uri.fromFile(OfflineFiles.fileFor(getContext(), src))
+            : Uri.parse(src);
+        MediaMetadata.Builder metadata = new MediaMetadata.Builder()
+            .setTitle(title)
+            .setArtist(artist)
+            .setAlbumTitle(album)
+            .setIsPlayable(true)
+            .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC);
+        if (durationMs > 0) {
+            metadata.setDurationMs(durationMs);
+        }
+        byte[] art = artwork();
+        if (art != null) {
+            metadata.setArtworkData(art, MediaMetadata.PICTURE_TYPE_FRONT_COVER);
+        }
+        MediaItem item = new MediaItem.Builder().setMediaId(src).setUri(uri).setMediaMetadata(metadata.build()).build();
+
+        withController(call, current -> {
+            QueueForwardingPlayer player = PlaybackService.currentPlayer();
+            if (player != null) {
+                player.setHasNext(hasNext);
+            }
+            current.setMediaItem(item);
+            current.prepare();
+            current.play();
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void play(PluginCall call) {
+        withController(call, current -> {
+            if (current.getPlaybackState() == Player.STATE_IDLE) {
+                current.prepare();
+            }
+            current.play();
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void pause(PluginCall call) {
+        withController(call, current -> {
+            current.pause();
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void seek(PluginCall call) {
+        long positionMs = Math.max(0, call.getDouble("positionMs", 0.0).longValue());
+        withController(call, current -> {
+            current.seekTo(positionMs);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void stop(PluginCall call) {
+        main.post(() -> {
+            main.removeCallbacks(reportTime);
+            if (controller != null) {
+                controller.stop();
+                controller.clearMediaItems();
+            }
+            call.resolve();
+        });
+    }
+
+    // OFFLINE
+
+    @PluginMethod
+    public void download(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null || url.isEmpty()) {
+            call.reject("No song to save.");
+            return;
+        }
+        Context context = getContext();
+        downloads.execute(() -> {
+            try {
+                long bytes = OfflineFiles.download(context, url);
+                JSObject result = new JSObject();
+                result.put("bytes", bytes);
+                call.resolve(result);
+            } catch (IOException error) {
+                String message = error.getMessage();
+                call.reject(message == null || message.isEmpty() ? "The song couldn’t be saved." : message);
+            }
+        });
+    }
+
+    @PluginMethod
+    public void removeDownload(PluginCall call) {
+        String url = call.getString("url");
+        if (url == null) {
+            call.resolve();
+            return;
+        }
+        Context context = getContext();
+        downloads.execute(() -> {
+            OfflineFiles.remove(context, url);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void hasDownload(PluginCall call) {
+        String url = call.getString("url", "");
+        JSObject result = new JSObject();
+        result.put("present", url != null && OfflineFiles.isSaved(getContext(), url));
+        call.resolve(result);
+    }
+
+    // REMOTE (lock screen, notification, headset)
+
+    @Override
+    public void onRemoteNext() {
+        emit("remoteNext");
+    }
+
+    @Override
+    public void onRemotePrevious() {
+        emit("remotePrevious");
+    }
+
+    // HELPERS
+
+    private interface ControllerAction {
+        void run(MediaController controller);
+    }
+
+    private void withController(PluginCall call, ControllerAction action) {
+        main.post(() -> {
+            if (controller != null && controller.isConnected()) {
+                action.run(controller);
+                return;
+            }
+            whenConnected.add(() -> {
+                if (controller == null) {
+                    call.reject("The player couldn’t start.");
+                } else {
+                    action.run(controller);
+                }
+            });
+            connect();
+        });
+    }
+
+    private void connect() {
+        if (connecting != null) {
+            return;
+        }
+        Context context = getContext();
+        SessionToken token = new SessionToken(context, new ComponentName(context, PlaybackService.class));
+        ListenableFuture<MediaController> future = new MediaController.Builder(context, token)
+            .setApplicationLooper(Looper.getMainLooper())
+            .buildAsync();
+        connecting = future;
+        future.addListener(
+            () -> {
+                connecting = null;
+                try {
+                    controller = future.get();
+                    controller.addListener(playerListener);
+                } catch (Exception error) {
+                    controller = null;
+                }
+                List<Runnable> pending = new ArrayList<>(whenConnected);
+                whenConnected.clear();
+                for (Runnable runnable : pending) {
+                    runnable.run();
+                }
+            },
+            ContextCompat.getMainExecutor(context)
+        );
+    }
+
+    private void emit(String type) {
+        JSObject event = new JSObject();
+        event.put("type", type);
+        notifyListeners("audio", event);
+    }
+
+    private void emitTime(MediaController current) {
+        long duration = current.getDuration();
+        JSObject event = new JSObject();
+        event.put("type", "time");
+        event.put("positionMs", Math.max(0, current.getCurrentPosition()));
+        event.put("durationMs", duration == C.TIME_UNSET ? 0 : Math.max(0, duration));
+        notifyListeners("audio", event);
+    }
+
+    @Nullable
+    private byte[] artwork() {
+        if (artwork != null) {
+            return artwork;
+        }
+        try (InputStream input = getContext().getResources().openRawResource(R.drawable.now_playing_art)) {
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            byte[] buffer = new byte[16 * 1024];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+            artwork = output.toByteArray();
+        } catch (IOException | RuntimeException error) {
+            artwork = null;
+        }
+        return artwork;
+    }
+}

@@ -7,7 +7,17 @@ import { ShareOutcome } from './model'
 import * as Player from './player'
 import { Op } from './shared/shelf'
 import { TapeRef } from './shared/tapeRef'
-import { Site } from './site'
+import { Site, SiteCard } from './site'
+
+export const SavedTape = Schema.Struct({
+  ref: Schema.String,
+  title: Schema.String,
+  artist: Schema.String,
+  tracks: Schema.Array(Player.Track),
+  bytes: Schema.Number,
+  savedAt: Schema.Number,
+})
+export type SavedTape = typeof SavedTape.Type
 
 export const LockerSummary = Schema.Struct({
   lockerId: Schema.String,
@@ -33,6 +43,8 @@ export type SyncSummary = typeof SyncSummary.Type
 export const Message = defineMessageUnion({
   ClickedLink: { request: UrlRequest },
   ChangedUrl: { url: Url },
+  OpenedAppLink: { href: Schema.String },
+  CompletedReadLaunchLink: { maybeHref: Schema.Option(Schema.String) },
   CompletedNavigate: {},
   ClickedDismissNotice: {},
 
@@ -49,6 +61,34 @@ export const Message = defineMessageUnion({
   SucceededLoadSite: { origin: Schema.String, site: Site },
   FailedLoadSite: { origin: Schema.String, reason: Schema.String },
   ClickedRetrySite: { origin: Schema.String },
+  SucceededLoadCard: { origin: Schema.String, card: SiteCard },
+  FailedLoadCard: { origin: Schema.String, reason: Schema.String },
+
+  SucceededLoadDownloads: { tapes: Schema.Array(SavedTape) },
+  FailedLoadDownloads: { reason: Schema.String },
+  ClickedSaveOffline: {
+    ref: Schema.String,
+    title: Schema.String,
+    artist: Schema.String,
+    tracks: Schema.Array(Player.Track),
+  },
+  SucceededSaveTrack: {
+    ref: Schema.String,
+    src: Schema.String,
+    bytes: Schema.Number,
+  },
+  FailedSaveTrack: {
+    ref: Schema.String,
+    src: Schema.String,
+    reason: Schema.String,
+  },
+  SucceededRecordDownload: { ref: Schema.String, savedAt: Schema.Number },
+  FailedRecordDownload: { ref: Schema.String, reason: Schema.String },
+  ClickedRetrySave: { ref: Schema.String },
+  ClickedRemoveOffline: { ref: Schema.String },
+  CompletedRemoveOffline: { ref: Schema.String },
+  CompletedRemoveAudio: {},
+  CompletedRequestPersistence: { isPersisted: Schema.Boolean },
 
   ClickedFollow: { origin: Schema.String, name: Schema.String },
   ClickedUnfollow: { origin: Schema.String },
@@ -64,6 +104,7 @@ export const Message = defineMessageUnion({
     title: Schema.String,
     artist: Schema.String,
     trackCount: Schema.Number,
+    seenTakes: Schema.Array(Schema.String),
   },
   ClickedUncollectTape: { ref: TapeRef },
   SucceededRecordEdits: { ops: Schema.Array(Op), pendingCount: Schema.Number },

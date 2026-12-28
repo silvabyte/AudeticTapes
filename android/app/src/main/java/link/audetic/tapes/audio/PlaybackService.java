@@ -1,0 +1,100 @@
+package link.audetic.tapes.audio;
+
+import android.app.PendingIntent;
+import android.content.Intent;
+import androidx.annotation.NonNull;
+import androidx.annotation.Nullable;
+import androidx.annotation.OptIn;
+import androidx.media3.common.AudioAttributes;
+import androidx.media3.common.C;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.session.MediaSession;
+import androidx.media3.session.MediaSessionService;
+import link.audetic.tapes.MainActivity;
+
+/**
+ * Plays Tapes' audio in the background: an ExoPlayer inside a media session
+ * service, so Android shows the media notification and lock-screen controls,
+ * routes headset and Bluetooth buttons here, handles audio focus, and keeps
+ * playing while the app is in the background or the screen is off.
+ *
+ * <p>The web app still owns the queue. This service plays one song at a time;
+ * the lock screen's previous and next buttons are passed back to the web app
+ * (see {@link QueueForwardingPlayer}), which picks the song and loads it here.
+ */
+public class PlaybackService extends MediaSessionService {
+
+    static final String USER_AGENT = "AudeticTapes/Android";
+
+    @Nullable
+    private MediaSession session;
+
+    @Nullable
+    private static QueueForwardingPlayer player;
+
+    @Nullable
+    static QueueForwardingPlayer currentPlayer() {
+        return player;
+    }
+
+    @OptIn(markerClass = UnstableApi.class)
+    @Override
+    public void onCreate() {
+        super.onCreate();
+        DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory()
+            .setUserAgent(USER_AGENT)
+            .setAllowCrossProtocolRedirects(false);
+        ExoPlayer exoPlayer = new ExoPlayer.Builder(this)
+            .setAudioAttributes(
+                new AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                /* handleAudioFocus= */ true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
+            .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http)))
+            .build();
+        player = new QueueForwardingPlayer(exoPlayer);
+
+        Intent open = new Intent(this, MainActivity.class).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP);
+        PendingIntent openApp = PendingIntent.getActivity(
+            this,
+            0,
+            open,
+            PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
+        );
+        session = new MediaSession.Builder(this, player).setSessionActivity(openApp).build();
+    }
+
+    @Nullable
+    @Override
+    public MediaSession onGetSession(@NonNull MediaSession.ControllerInfo controllerInfo) {
+        return session;
+    }
+
+    // Swiping the app away stops the music only when nothing is playing;
+    // otherwise it keeps going, as fans expect from a music app.
+    @Override
+    public void onTaskRemoved(@Nullable Intent rootIntent) {
+        if (session == null || !session.getPlayer().getPlayWhenReady() || session.getPlayer().getMediaItemCount() == 0) {
+            stopSelf();
+        }
+    }
+
+    @Override
+    public void onDestroy() {
+        if (session != null) {
+            session.getPlayer().release();
+            session.release();
+            session = null;
+        }
+        player = null;
+        super.onDestroy();
+    }
+}

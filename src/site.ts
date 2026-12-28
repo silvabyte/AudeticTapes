@@ -7,12 +7,10 @@ import { Array, Duration, Effect, Option, Schema } from 'effect'
 
 import {
   type Catalog,
-  type Manifest,
+  SOFTWARE_NAME,
   type Track as WireTrack,
   catalogPath,
   decodeCatalog,
-  decodeManifest,
-  isAudeticTakes,
   manifestPath,
   songAudioPath,
   songPagePath,
@@ -20,6 +18,7 @@ import {
 } from '@audetic/open-doors'
 
 import { isBlocked } from './blocklist'
+import { EvolutionTake, readCatalogEvolution } from './evolution'
 import { normalizeOrigin } from './shared/origin'
 
 // MODEL
@@ -31,6 +30,9 @@ export const SiteTrack = Schema.Struct({
   maybeTakeId: Schema.Option(Schema.String),
   maybeDurationMs: Schema.Option(Schema.Number),
   maybeReleasedAt: Schema.Option(Schema.Number),
+  // The takes the artist shared in this song's Evolution (Takes v0.5), TK 01
+  // first. Empty for most songs, and for every song on older sites.
+  evolution: Schema.Array(EvolutionTake),
 })
 export type SiteTrack = typeof SiteTrack.Type
 
@@ -61,7 +63,9 @@ export type Site = typeof Site.Type
 
 // READING
 
-const toTrack = (track: WireTrack): SiteTrack =>
+type Evolutions = ReadonlyMap<string, ReadonlyArray<EvolutionTake>>
+
+const toTrack = (track: WireTrack, evolutions: Evolutions): SiteTrack =>
   track._tag === 'Playable'
     ? {
         songId: track.songId,
@@ -69,6 +73,7 @@ const toTrack = (track: WireTrack): SiteTrack =>
         maybeTakeId: Option.some(track.takeId),
         maybeDurationMs: Option.fromNullishOr(track.maybeDurationMs),
         maybeReleasedAt: Option.fromNullishOr(track.maybeReleasedAt),
+        evolution: evolutions.get(track.songId) ?? [],
       }
     : {
         songId: track.songId,
@@ -76,44 +81,118 @@ const toTrack = (track: WireTrack): SiteTrack =>
         maybeTakeId: Option.none(),
         maybeDurationMs: Option.none(),
         maybeReleasedAt: Option.none(),
+        evolution: [],
       }
 
-const sameOriginNeighbors = (manifest: Manifest): ReadonlyArray<Neighbor> =>
-  Array.getSomes(
-    Array.map(manifest.neighbors, neighbor =>
-      Option.map(normalizeOrigin(neighbor.origin), origin => ({
-        origin,
-        name: neighbor.name,
-      })),
+// What a site's manifest (/.well-known/audetic.json) says about it, read
+// leniently: only the software name and the site's name are required, so a
+// site that predates a field, or sends one Tapes can't read, still counts.
+// A site with no manifest at all (older than Takes v0.4) has no card.
+export const SiteCard = Schema.Struct({
+  origin: Schema.String,
+  name: Schema.String,
+  tagline: Schema.String,
+  maybeCatalogUrl: Schema.Option(Schema.String),
+  neighbors: Schema.Array(Neighbor),
+  evolution: Schema.Boolean,
+  maybeSoftwareVersion: Schema.Option(Schema.String),
+})
+export type SiteCard = typeof SiteCard.Type
+
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> =>
+  typeof value === 'object' &&
+  value !== null &&
+  !globalThis.Array.isArray(value)
+
+const text = (value: unknown): Option.Option<string> =>
+  typeof value === 'string' ? Option.some(value) : Option.none()
+
+// NOTE: A site's neighbors are other sites, named by origin. Entries Tapes
+// can't read, and the site listing itself, are skipped; duplicates count once.
+const readNeighbors = (
+  origin: string,
+  value: unknown,
+): ReadonlyArray<Neighbor> => {
+  const entries: ReadonlyArray<unknown> = globalThis.Array.isArray(value)
+    ? value
+    : []
+  return Array.dedupeWith(
+    Array.getSomes(
+      Array.map(entries, entry =>
+        isRecord(entry)
+          ? Option.map(
+              Option.filter(
+                Option.flatMap(text(entry['origin']), normalizeOrigin),
+                neighborOrigin => neighborOrigin !== origin,
+              ),
+              neighborOrigin => ({
+                origin: neighborOrigin,
+                name: Option.getOrElse(
+                  Option.filter(
+                    text(entry['name']),
+                    name => name.trim() !== '',
+                  ),
+                  () => neighborOrigin.replace(/^https?:\/\//, ''),
+                ),
+              }),
+            )
+          : Option.none(),
+      ),
     ),
+    (a, b) => a.origin === b.origin,
   )
+}
+
+export const readCard = (
+  origin: string,
+  json: unknown,
+): Option.Option<SiteCard> => {
+  if (!isRecord(json)) {
+    return Option.none()
+  }
+  const software = isRecord(json['software']) ? json['software'] : {}
+  if (software['name'] !== SOFTWARE_NAME) {
+    return Option.none()
+  }
+  return Option.map(text(json['name']), name => ({
+    origin,
+    name,
+    tagline: Option.getOrElse(text(json['tagline']), () => ''),
+    maybeCatalogUrl: text(json['catalog']),
+    neighbors: readNeighbors(origin, json['neighbors']),
+    evolution: json['evolution'] === true,
+    maybeSoftwareVersion: text(software['version']),
+  }))
+}
 
 export const toSite = (
   origin: string,
-  maybeManifest: Option.Option<Manifest>,
+  maybeCard: Option.Option<SiteCard>,
   catalog: Catalog,
+  evolutions: Evolutions = new Map(),
 ): Site => ({
   origin,
-  name: Option.match(maybeManifest, {
+  name: Option.match(maybeCard, {
     onNone: () => catalog.profile.name,
-    onSome: manifest => manifest.name,
+    onSome: card => card.name,
   }),
   tagline: catalog.profile.tagline,
-  neighbors: Option.match(maybeManifest, {
+  neighbors: Option.match(maybeCard, {
     onNone: () => [],
-    onSome: sameOriginNeighbors,
+    onSome: card => card.neighbors,
   }),
-  evolution: Option.exists(maybeManifest, manifest => manifest.evolution),
-  maybeSoftwareVersion: Option.map(
-    maybeManifest,
-    manifest => manifest.software.version,
+  evolution:
+    Option.exists(maybeCard, card => card.evolution) || evolutions.size > 0,
+  maybeSoftwareVersion: Option.flatMap(
+    maybeCard,
+    card => card.maybeSoftwareVersion,
   ),
   albums: Array.map(catalog.albums, ({ album, tracks }) => ({
     albumId: album.id,
     title: album.title,
-    tracks: Array.map(tracks, toTrack),
+    tracks: Array.map(tracks, track => toTrack(track, evolutions)),
   })),
-  singles: Array.map(catalog.singles, toTrack),
+  singles: Array.map(catalog.singles, track => toTrack(track, evolutions)),
 })
 
 const FETCH_TIMEOUT = Duration.seconds(12)
@@ -139,26 +218,36 @@ const getJson = (url: string) =>
     }),
   )
 
+// A site's card, from its manifest alone: what Explore reads for each site
+// on the webring, without pulling every neighbor's whole catalog.
+export const loadCard = (origin: string): Effect.Effect<SiteCard, string> =>
+  isBlocked(origin)
+    ? Effect.fail('Tapes doesn’t open this site.')
+    : getJson(`${origin}${manifestPath}`).pipe(
+        Effect.mapError(() => 'This site can’t be reached right now.'),
+        Effect.flatMap(json =>
+          Option.match(readCard(origin, json), {
+            onNone: () =>
+              Effect.fail(
+                'This isn’t an Audetic Takes site, or it’s older than v0.4.',
+              ),
+            onSome: Effect.succeed,
+          }),
+        ),
+      )
+
 const readManifest = (origin: string) =>
   getJson(`${origin}${manifestPath}`).pipe(
-    Effect.flatMap(json =>
-      Effect.try({
-        try: () => decodeManifest(json),
-        catch: () => 'bad manifest',
-      }),
-    ),
-    Effect.map(manifest =>
-      isAudeticTakes(manifest) ? Option.some(manifest) : Option.none(),
-    ),
-    Effect.orElseSucceed(() => Option.none<Manifest>()),
+    Effect.map(json => readCard(origin, json)),
+    Effect.orElseSucceed(() => Option.none<SiteCard>()),
   )
 
 // NOTE: The catalog URL a manifest names must be on the site's own origin, so
 // one site can't make Tapes read (and attribute to it) another's catalog.
-const catalogUrl = (origin: string, maybeManifest: Option.Option<Manifest>) =>
+const catalogUrl = (origin: string, maybeCard: Option.Option<SiteCard>) =>
   Option.getOrElse(
     Option.filter(
-      Option.map(maybeManifest, manifest => manifest.catalog),
+      Option.flatMap(maybeCard, card => card.maybeCatalogUrl),
       url => url.startsWith(`${origin}/`),
     ),
     () => `${origin}${catalogPath}`,
@@ -168,8 +257,8 @@ export const loadSite = (origin: string): Effect.Effect<Site, string> =>
   isBlocked(origin)
     ? Effect.fail('Tapes doesn’t open this site.')
     : Effect.gen(function* () {
-        const maybeManifest = yield* readManifest(origin)
-        const json = yield* getJson(catalogUrl(origin, maybeManifest)).pipe(
+        const maybeCard = yield* readManifest(origin)
+        const json = yield* getJson(catalogUrl(origin, maybeCard)).pipe(
           Effect.mapError(
             () =>
               'This doesn’t look like an Audetic Takes site, or it is offline.',
@@ -179,8 +268,18 @@ export const loadSite = (origin: string): Effect.Effect<Site, string> =>
           try: () => decodeCatalog(json),
           catch: () => 'This site’s catalog couldn’t be read.',
         })
-        return toSite(origin, maybeManifest, catalog)
+        return toSite(origin, maybeCard, catalog, readCatalogEvolution(json))
       })
+
+export const cardOfSite = (site: Site): SiteCard => ({
+  origin: site.origin,
+  name: site.name,
+  tagline: site.tagline,
+  maybeCatalogUrl: Option.none(),
+  neighbors: site.neighbors,
+  evolution: site.evolution,
+  maybeSoftwareVersion: site.maybeSoftwareVersion,
+})
 
 // QUERIES
 
@@ -203,6 +302,12 @@ export const findAlbum = (
 
 export const isPlayable = (track: SiteTrack): boolean =>
   Option.isSome(track.maybeTakeId)
+
+export const hasEvolution = (track: SiteTrack): boolean =>
+  Array.isReadonlyArrayNonEmpty(track.evolution)
+
+export const takeAudioUrl = (origin: string, takeId: string): string =>
+  `${origin}${takeAudioPath(takeId)}`
 
 // The audio URL a fan's player streams, always from the artist's own site:
 // the take when the catalog named it (long-cached), else the song's stable

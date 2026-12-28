@@ -7,12 +7,47 @@ import { AppRoute } from './route'
 import { Mix } from './shared/mix'
 import { Op } from './shared/shelf'
 import { Tape } from './shared/tapeRef'
-import { Site } from './site'
+import { Site, SiteCard } from './site'
 
 // SITES: every artist site the app has read this session, by origin.
 
 export const SiteData = AsyncData.Schema(Site, Schema.String)
 export type SiteData = typeof SiteData.schema.Type
+
+// CARDS: sites read from their manifest alone, for the Explore webring walk.
+
+export const CardData = AsyncData.Schema(SiteCard, Schema.String)
+export type CardData = typeof CardData.schema.Type
+
+// OFFLINE: tapes saved on this device, by tape ref. Never synced.
+
+export const Download = defineTaggedUnion({
+  // `done` tracks of `tracks` are saved so far, `bytes` in all.
+  Saving: {
+    title: Schema.String,
+    artist: Schema.String,
+    tracks: Schema.Array(Player.Track),
+    done: Schema.Number,
+    bytes: Schema.Number,
+  },
+  Saved: {
+    title: Schema.String,
+    artist: Schema.String,
+    tracks: Schema.Array(Player.Track),
+    bytes: Schema.Number,
+    savedAt: Schema.Number,
+  },
+  // Stopped partway; Retry picks up at track `done`.
+  Failed: {
+    title: Schema.String,
+    artist: Schema.String,
+    tracks: Schema.Array(Player.Track),
+    done: Schema.Number,
+    bytes: Schema.Number,
+    reason: Schema.String,
+  },
+})
+export type Download = typeof Download.Type
 
 // LOCKER
 
@@ -111,6 +146,8 @@ export const Model = Schema.Struct({
   isStorageDurable: Schema.Boolean,
   locker: LockerStatus,
   sites: Schema.Record(Schema.String, SiteData.schema),
+  cards: Schema.Record(Schema.String, CardData.schema),
+  downloads: Schema.Record(Schema.String, Download),
   player: Player.Model,
   maybeNotice: Schema.Option(Schema.String),
   // The fragment of the URL the app opened on (a mix or a pairing link),

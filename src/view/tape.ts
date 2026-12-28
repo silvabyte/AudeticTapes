@@ -10,6 +10,8 @@ import {
   type TapeSnapshot,
   albumQueue,
   albumTape,
+  evolutionQueue,
+  evolutionTape,
   loadedSite,
   mixPointers,
   mixTape,
@@ -21,16 +23,29 @@ import {
   songQueue,
   songTape,
 } from '../derive'
-import { formatDate, formatDuration, indexLabel, plural } from '../format'
+import { takeLabel } from '../evolution'
+import {
+  formatBytes,
+  formatDate,
+  formatDuration,
+  indexLabel,
+  plural,
+} from '../format'
 import { Message } from '../message'
-import { LinkShare, type Model } from '../model'
+import { Download, LinkShare, type Model } from '../model'
 import { type Track } from '../player'
 import { mixLinkHref, shelfRouter, siteHref } from '../route'
 import { type Mix, fromCode } from '../shared/mix'
 import { hostOf } from '../shared/origin'
 import { isCollected } from '../shared/shelf'
-import { Tape, toRef } from '../shared/tapeRef'
-import { findAlbum, findTrack } from '../site'
+import { Tape, type TapeRef, toRef } from '../shared/tapeRef'
+import {
+  type Site,
+  type SiteTrack,
+  findAlbum,
+  findTrack,
+  takeAudioUrl,
+} from '../site'
 import { dockView, emptyView, qrView } from '../ui'
 import { viewContext } from './context'
 
@@ -44,7 +59,16 @@ interface CardRow {
   readonly isPlayable: boolean
   readonly origin: string
   readonly songId: string
+  // Set when the row is one recording among several of the same song (an
+  // Evolution take, a saved copy): rows then match the queue by URL.
+  readonly maybeSrc: Option.Option<string>
 }
+
+const rowMatches = (row: CardRow, track: Track): boolean =>
+  Option.match(row.maybeSrc, {
+    onNone: () => track.origin === row.origin && track.songId === row.songId,
+    onSome: src => track.src === src,
+  })
 
 const jcardView = (
   seed: string,
@@ -74,17 +98,13 @@ const jcardView = (
           h.ol(
             [h.Class('mt-3 divide-y divide-dashed divide-paper-dark')],
             Array.map(rows, (row, index) => {
-              const startIndex = Array.findFirstIndex(
-                queue,
-                track =>
-                  track.origin === row.origin && track.songId === row.songId,
+              const startIndex = Array.findFirstIndex(queue, track =>
+                rowMatches(row, track),
               )
               const isNow =
                 isPlaying &&
-                Option.exists(
-                  maybeCurrentTrack,
-                  track =>
-                    track.origin === row.origin && track.songId === row.songId,
+                Option.exists(maybeCurrentTrack, track =>
+                  rowMatches(row, track),
                 )
               return h.keyed('li')(
                 row.key,
@@ -157,9 +177,13 @@ const cardHeader = (
   kind: string,
   title: string,
   byline: Html,
+  corner: Html,
   h: H,
 ): ReadonlyArray<Html> => [
-  h.p([h.Class('label')], [kind]),
+  h.div(
+    [h.Class('flex items-start justify-between gap-3')],
+    [h.p([h.Class('label pt-1')], [kind]), corner],
+  ),
   h.h1([h.Class('marker mt-1 text-3xl leading-tight break-words')], [title]),
   byline,
 ]
@@ -240,7 +264,183 @@ const siteState = (model: Model, origin: string, h: H): Html =>
       }),
   })
 
+// OFFLINE: save a tape on this device. Explicit, per tape, never automatic.
+
+const savedTracks = (download: Download): ReadonlyArray<Track> =>
+  download.tracks
+
+const offlineControl = (
+  model: Model,
+  snapshot: TapeSnapshot,
+  queue: ReadonlyArray<Track>,
+  h: H,
+): Html =>
+  Option.match(Record.get(model.downloads, snapshot.ref), {
+    onNone: () =>
+      h.button(
+        [
+          h.Type('button'),
+          h.Class('chip shrink-0 text-ink hover:text-signal'),
+          h.Title('Keep this tape on this device to play without a connection'),
+          h.Disabled(Array.isReadonlyArrayEmpty(queue)),
+          h.OnClick(
+            Message.ClickedSaveOffline({
+              ref: snapshot.ref,
+              title: snapshot.title,
+              artist: snapshot.artist,
+              tracks: queue,
+            }),
+          ),
+        ],
+        ['⤓ Save offline'],
+      ),
+    onSome: download =>
+      Download.match(download, {
+        Saving: ({ done, tracks }) =>
+          h.button(
+            [
+              h.Type('button'),
+              h.Class('chip shrink-0 text-signal'),
+              h.AriaLabel(
+                `Saving ${done} of ${tracks.length} songs. Tap to cancel.`,
+              ),
+              h.OnClick(Message.ClickedRemoveOffline({ ref: snapshot.ref })),
+            ],
+            [`⤓ ${done}/${tracks.length} · ✕`],
+          ),
+        Saved: ({ bytes }) =>
+          h.div(
+            [h.Class('flex shrink-0 flex-col items-end gap-1')],
+            [
+              h.span(
+                [
+                  h.Class('chip text-go'),
+                  h.Title('Plays without a connection'),
+                ],
+                [`✓ Offline · ${formatBytes(bytes)}`],
+              ),
+              h.button(
+                [
+                  h.Type('button'),
+                  h.Class(
+                    'font-mono text-[10px] uppercase tracking-widest text-ink-faint hover:text-signal',
+                  ),
+                  h.OnClick(
+                    Message.ClickedRemoveOffline({ ref: snapshot.ref }),
+                  ),
+                ],
+                ['Remove download'],
+              ),
+            ],
+          ),
+        Failed: ({ done, tracks }) =>
+          h.button(
+            [
+              h.Type('button'),
+              h.Class('chip shrink-0 text-signal'),
+              h.OnClick(Message.ClickedRetrySave({ ref: snapshot.ref })),
+            ],
+            [`↻ Retry ${done}/${tracks.length}`],
+          ),
+      }),
+  })
+
+const offlineNote = (model: Model, ref: string, h: H): Html =>
+  Option.match(Record.get(model.downloads, ref), {
+    onNone: () => h.empty,
+    onSome: download =>
+      Download.match(download, {
+        Saving: () => h.empty,
+        Saved: () => h.empty,
+        Failed: ({ reason }) =>
+          h.p(
+            [h.Role('alert'), h.Class('mt-2 text-xs text-signal')],
+            [`Saving stopped: ${reason}`],
+          ),
+      }),
+  })
+
+const savedRows = (download: Download): ReadonlyArray<CardRow> =>
+  Array.map(savedTracks(download), track => ({
+    key: track.src,
+    title: track.title,
+    detail: track.detail,
+    maybeDurationMs: track.maybeDurationMs,
+    isPlayable: true,
+    origin: track.origin,
+    songId: track.songId,
+    maybeSrc: Option.some(track.src),
+  }))
+
 // ARTIST TAPES
+
+interface TapeContent {
+  readonly kind: string
+  readonly snapshot: TapeSnapshot
+  readonly rows: ReadonlyArray<CardRow>
+  readonly queue: ReadonlyArray<Track>
+  readonly note: string
+}
+
+const evolutionContent = (
+  site: Site,
+  track: SiteTrack,
+  origin: string,
+  ref: TapeRef,
+  fallback: TapeSnapshot,
+  seenTakes: ReadonlyArray<string>,
+): TapeContent => {
+  if (Array.isReadonlyArrayEmpty(track.evolution)) {
+    return {
+      kind: 'Evolution',
+      snapshot: { ...songTape(site, track), ref },
+      rows: [
+        {
+          key: track.songId,
+          title: `${track.title} · primary take`,
+          detail: '',
+          maybeDurationMs: track.maybeDurationMs,
+          isPlayable: Option.isSome(track.maybeTakeId),
+          origin,
+          songId: track.songId,
+          maybeSrc: Option.none(),
+        },
+      ],
+      queue: songQueue(site, track.songId),
+      note: Array.isReadonlyArrayNonEmpty(seenTakes)
+        ? 'The artist isn’t sharing the takes behind this song right now.'
+        : 'The demo takes behind this song appear here, TK 01 onwards, once the artist shares them.',
+    }
+  }
+  const shared = Array.map(track.evolution, take => take.takeId)
+  const gone = Array.filter(
+    seenTakes,
+    takeId => !Array.contains(shared, takeId),
+  )
+  return {
+    kind: `Evolution · ${plural(track.evolution.length, 'take', 'takes')}`,
+    snapshot: evolutionTape(site, track),
+    rows: Array.map(track.evolution, take => ({
+      key: take.takeId,
+      title: `${takeLabel(take)}${take.isPrimary ? ' · the released take' : ''}`,
+      detail: Option.getOrElse(take.maybeLinerNote, () =>
+        Option.match(take.maybeRecordedAt, {
+          onNone: () => '',
+          onSome: at => `Recorded ${formatDate(at)}`,
+        }),
+      ),
+      maybeDurationMs: take.maybeDurationMs,
+      isPlayable: true,
+      origin,
+      songId: track.songId,
+      maybeSrc: Option.some(takeAudioUrl(origin, take.takeId)),
+    })),
+    queue: evolutionQueue(site, track),
+    note: Array.isReadonlyArrayNonEmpty(gone)
+      ? `${plural(gone.length, 'take you collected is', 'takes you collected are')} no longer shared.`
+      : '',
+  }
+}
 
 const artistTapeView = (
   model: Model,
@@ -251,6 +451,7 @@ const artistTapeView = (
   const { shelf, isPlayerActive } = viewContext(model)
   const maybeSite = loadedSite(model.sites, origin)
   const ref = toRef(tape)
+  const maybeSavedCopy = Record.get(model.downloads, ref)
   const snapshotFromShelf = Array.findFirst(
     shelf.tapes,
     item => item.ref === ref,
@@ -258,43 +459,56 @@ const artistTapeView = (
   const fallback: TapeSnapshot = Option.match(snapshotFromShelf, {
     onNone: () => ({
       ref,
-      title: 'A tape',
-      artist: hostOf(origin),
-      trackCount: 0,
+      title: Option.match(maybeSavedCopy, {
+        onNone: () => 'A tape',
+        onSome: download => download.title,
+      }),
+      artist: Option.match(maybeSavedCopy, {
+        onNone: () => hostOf(origin),
+        onSome: download => download.artist,
+      }),
+      trackCount: Option.match(maybeSavedCopy, {
+        onNone: () => 0,
+        onSome: download => download.tracks.length,
+      }),
+      seenTakes: [],
     }),
     onSome: item => ({
       ref,
       title: item.title,
       artist: item.artist,
       trackCount: item.trackCount,
+      seenTakes: item.seenTakes,
     }),
   })
 
-  const content: {
-    readonly kind: string
-    readonly snapshot: TapeSnapshot
-    readonly rows: ReadonlyArray<CardRow>
-    readonly queue: ReadonlyArray<Track>
-    readonly note: string
-  } = Option.match(maybeSite, {
-    onNone: () => ({
-      kind: 'Tape',
-      snapshot: fallback,
-      rows: [],
-      queue: [],
-      note: '',
-    }),
+  const seenTakes = Option.match(snapshotFromShelf, {
+    onNone: () => [],
+    onSome: item => item.seenTakes,
+  })
+  const unavailable = (kind: string, note: string): TapeContent =>
+    Option.match(maybeSavedCopy, {
+      onNone: () => ({ kind, snapshot: fallback, rows: [], queue: [], note }),
+      onSome: download => ({
+        kind,
+        snapshot: fallback,
+        rows: savedRows(download),
+        queue: savedTracks(download),
+        note: 'Playing the copy saved on this device.',
+      }),
+    })
+
+  const content: TapeContent = Option.match(maybeSite, {
+    onNone: () => unavailable('Tape', ''),
     onSome: site =>
       Tape.match(tape, {
         Album: ({ albumId }) =>
           Option.match(findAlbum(site, albumId), {
-            onNone: () => ({
-              kind: 'Album',
-              snapshot: fallback,
-              rows: [],
-              queue: [],
-              note: 'This album isn’t public on the artist’s site any more.',
-            }),
+            onNone: () =>
+              unavailable(
+                'Album',
+                'This album isn’t public on the artist’s site any more.',
+              ),
             onSome: album => ({
               kind: 'Album',
               snapshot: albumTape(site, album),
@@ -306,6 +520,7 @@ const artistTapeView = (
                 isPlayable: Option.isSome(track.maybeTakeId),
                 origin,
                 songId: track.songId,
+                maybeSrc: Option.none(),
               })),
               queue: albumQueue(site, album),
               note: '',
@@ -313,13 +528,11 @@ const artistTapeView = (
           }),
         Song: ({ songId }) =>
           Option.match(findTrack(site, songId), {
-            onNone: () => ({
-              kind: 'Single',
-              snapshot: fallback,
-              rows: [],
-              queue: [],
-              note: 'This song isn’t public on the artist’s site any more.',
-            }),
+            onNone: () =>
+              unavailable(
+                'Single',
+                'This song isn’t public on the artist’s site any more.',
+              ),
             onSome: track => ({
               kind: 'Single',
               snapshot: songTape(site, track),
@@ -332,6 +545,7 @@ const artistTapeView = (
                   isPlayable: Option.isSome(track.maybeTakeId),
                   origin,
                   songId,
+                  maybeSrc: Option.none(),
                 },
               ],
               queue: songQueue(site, songId),
@@ -340,40 +554,15 @@ const artistTapeView = (
           }),
         Evolution: ({ songId }) =>
           Option.match(findTrack(site, songId), {
-            onNone: () => ({
-              kind: 'Evolution',
-              snapshot: fallback,
-              rows: [],
-              queue: [],
-              note: 'This song isn’t public on the artist’s site any more.',
-            }),
-            onSome: track => ({
-              kind: 'Evolution',
-              snapshot: { ...songTape(site, track), ref },
-              rows: [
-                {
-                  key: track.songId,
-                  title: `${track.title} · primary take`,
-                  detail: '',
-                  maybeDurationMs: track.maybeDurationMs,
-                  isPlayable: Option.isSome(track.maybeTakeId),
-                  origin,
-                  songId,
-                },
-              ],
-              queue: songQueue(site, songId),
-              note: site.evolution
-                ? ''
-                : 'The demo takes behind this song appear here, TK 01 onwards, once the artist shares them.',
-            }),
+            onNone: () =>
+              unavailable(
+                'Evolution',
+                'This song isn’t public on the artist’s site any more.',
+              ),
+            onSome: track =>
+              evolutionContent(site, track, origin, ref, fallback, seenTakes),
           }),
-        Mix: () => ({
-          kind: 'Tape',
-          snapshot: fallback,
-          rows: [],
-          queue: [],
-          note: '',
-        }),
+        Mix: () => unavailable('Tape', ''),
       }),
   })
 
@@ -403,8 +592,10 @@ const artistTapeView = (
                 `${collectedDate(model, content.snapshot)}`,
               ],
             ),
+            offlineControl(model, content.snapshot, content.queue, h),
             h,
           ),
+          offlineNote(model, ref, h),
           siteState(model, origin, h),
           content.note === ''
             ? h.empty
@@ -537,6 +728,7 @@ export const mixRows = (model: Model, mix: Mix): ReadonlyArray<CardRow> =>
       isPlayable: state === 'Playable' || state === 'Unknown',
       origin: pointer.origin,
       songId: pointer.songId,
+      maybeSrc: Option.none(),
     }
   })
 
@@ -569,6 +761,7 @@ export const mixCardView = (
                 : ` · passed on by ${Array.join(mix.passedBy, ' → ')}`,
             ],
           ),
+          offlineControl(model, snapshot, queue, h),
           h,
         ),
         mixRows(model, mix),

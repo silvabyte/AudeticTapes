@@ -1,10 +1,18 @@
 import { Option } from 'effect'
 import { describe, expect, test } from 'vitest'
 
-import { exploreSites, inboxItems, unreadCount } from './derive'
+import {
+  MAX_EXPLORE_SITES,
+  evolutionQueue,
+  exploreCardOrigins,
+  exploreSites,
+  inboxItems,
+  unreadCount,
+} from './derive'
 import { Edit } from './edits'
-import { SiteData } from './model'
+import { CardData, SiteData } from './model'
 import { shelfOf } from './shared/shelf'
+import { Tape, toRef } from './shared/tapeRef'
 import {
   DAY,
   NOW,
@@ -73,7 +81,7 @@ describe('explore', () => {
       ]),
     )
     expect(
-      exploreSites(shelf, sites).map(({ origin, hop, isMutual }) => ({
+      exploreSites(shelf, sites, {}).map(({ origin, hop, isMutual }) => ({
         origin,
         hop,
         isMutual,
@@ -86,6 +94,201 @@ describe('explore', () => {
 
   test('is empty when nobody lists neighbors', () => {
     const shelf = shelfOf(followOps([{ origin: wrens, name: 'Wrens' }]))
-    expect(exploreSites(shelf, sitesOf(site(wrens, 'Wrens', [])))).toEqual([])
+    expect(exploreSites(shelf, sitesOf(site(wrens, 'Wrens', [])), {})).toEqual(
+      [],
+    )
+  })
+})
+
+const cardOf = (
+  origin: string,
+  name: string,
+  neighbors: ReadonlyArray<{ origin: string; name: string }>,
+): CardData =>
+  CardData.Success({
+    data: {
+      origin,
+      name,
+      tagline: `${name} tagline`,
+      maybeCatalogUrl: Option.none(),
+      neighbors,
+      evolution: false,
+      maybeSoftwareVersion: Option.some('0.5.0'),
+    },
+  })
+
+describe('explore, from manifests alone', () => {
+  const crow = 'https://crow.example'
+  const shelf = shelfOf(followOps([{ origin: wrens, name: 'Wrens' }]))
+  const sites = sitesOf(site(wrens, 'Wrens', [{ origin: moth, name: 'Moth' }]))
+
+  test('hop one shows while its card is still being read', () => {
+    expect(
+      exploreSites(shelf, sites, { [moth]: CardData.Loading() }).map(
+        ({ origin, status }) => ({ origin, status }),
+      ),
+    ).toEqual([{ origin: moth, status: 'Reading' }])
+    expect(exploreCardOrigins(shelf, sites, {})).toEqual([moth])
+  })
+
+  test('a hop-one card leads on to hop two, and names and mutuals come from cards', () => {
+    const cards = {
+      [moth]: cardOf(moth, 'Moth (live)', [
+        { origin: wrens, name: 'Wrens' },
+        { origin: lark, name: 'Lark' },
+      ]),
+      [lark]: cardOf(lark, 'Lark', [{ origin: moth, name: 'Moth' }]),
+    }
+    expect(
+      exploreSites(shelf, sites, cards).map(
+        ({ origin, name, hop, isMutual, status, tagline }) => ({
+          origin,
+          name,
+          hop,
+          isMutual,
+          status,
+          tagline,
+        }),
+      ),
+    ).toEqual([
+      {
+        origin: moth,
+        name: 'Moth (live)',
+        hop: 1,
+        isMutual: true,
+        status: 'Ok',
+        tagline: 'Moth (live) tagline',
+      },
+      {
+        origin: lark,
+        name: 'Lark',
+        hop: 2,
+        isMutual: true,
+        status: 'Ok',
+        tagline: 'Lark tagline',
+      },
+    ])
+    expect(exploreCardOrigins(shelf, sites, cards)).toEqual([moth, lark])
+  })
+
+  test('stops at two hops', () => {
+    const cards = {
+      [moth]: cardOf(moth, 'Moth', [{ origin: lark, name: 'Lark' }]),
+      [lark]: cardOf(lark, 'Lark', [{ origin: crow, name: 'Crow' }]),
+    }
+    expect(
+      exploreSites(shelf, sites, cards).map(({ origin }) => origin),
+    ).toEqual([moth, lark])
+    expect(exploreCardOrigins(shelf, sites, cards)).not.toContain(crow)
+  })
+
+  test('a neighbor that can’t be reached is listed last and not walked', () => {
+    const many = sitesOf(
+      site(wrens, 'Wrens', [
+        { origin: moth, name: 'Moth' },
+        { origin: crow, name: 'Crow' },
+      ]),
+    )
+    const cards = {
+      [moth]: CardData.Failure({ error: 'offline' }),
+      [crow]: cardOf(crow, 'Crow', []),
+    }
+    expect(
+      exploreSites(shelf, many, cards).map(({ origin, status }) => ({
+        origin,
+        status,
+      })),
+    ).toEqual([
+      { origin: crow, status: 'Ok' },
+      { origin: moth, status: 'Unreachable' },
+    ])
+  })
+
+  test('never lists more than the cap', () => {
+    const neighbors = Array.from({ length: 60 }, (_, index) => ({
+      origin: `https://n${index}.example`,
+      name: `N${index}`,
+    }))
+    const crowded = sitesOf(site(wrens, 'Wrens', neighbors))
+    expect(exploreSites(shelf, crowded, {}).length).toBe(MAX_EXPLORE_SITES)
+  })
+})
+
+describe('evolution in the inbox', () => {
+  const evolutionTrack = {
+    ...track('undertow', Option.some(NOW - DAY)),
+    evolution: [
+      {
+        takeId: 'take-1',
+        number: 1,
+        maybeRecordedAt: Option.some(NOW - 30 * DAY),
+        maybeDurationMs: Option.none(),
+        maybeLinerNote: Option.none(),
+        isPrimary: false,
+        maybeSharedAt: Option.none(),
+      },
+      {
+        takeId: 'take-4',
+        number: 4,
+        maybeRecordedAt: Option.some(NOW - 10 * DAY),
+        maybeDurationMs: Option.none(),
+        maybeLinerNote: Option.some('Slower.'),
+        isPrimary: false,
+        maybeSharedAt: Option.some(NOW + DAY),
+      },
+    ],
+  }
+  const wrensSite = site(wrens, 'Wrens', [], [evolutionTrack])
+  const ref = toRef(Tape.Evolution({ origin: wrens, songId: 'undertow' }))
+
+  test('a take shared after you collected the tape shows up as new', () => {
+    const shelf = shelfOf(
+      opsOf([
+        Edit.Collect({
+          ref,
+          title: 'Song undertow',
+          artist: 'Wrens',
+          trackCount: 1,
+          seenTakes: ['take-1'],
+        }),
+      ]),
+    )
+    const items = inboxItems(shelf, sitesOf(wrensSite))
+    expect(
+      items
+        .filter(item => item.kind === 'NewTake')
+        .map(item => ({ title: item.title, isUnread: item.isUnread })),
+    ).toEqual([{ title: 'TK 04 added to Song undertow', isUnread: true }])
+  })
+
+  test('a tape collected before the app remembered takes shows none', () => {
+    const shelf = shelfOf(
+      opsOf([
+        Edit.Collect({
+          ref,
+          title: 'Song undertow',
+          artist: 'Wrens',
+          trackCount: 1,
+          seenTakes: [],
+        }),
+      ]),
+    )
+    expect(
+      inboxItems(shelf, sitesOf(wrensSite)).filter(
+        item => item.kind === 'NewTake',
+      ),
+    ).toEqual([])
+  })
+
+  test('an Evolution tape plays every shared take, TK 01 first', () => {
+    expect(
+      evolutionQueue(wrensSite, evolutionTrack).map(queued => [
+        queued.src,
+        queued.title,
+      ]),
+    ).toEqual([
+      [`${wrens}/api/takes/take-1/audio`, 'Song undertow · TK 01'],
+      [`${wrens}/api/takes/take-4/audio`, 'Song undertow · TK 04'],
+    ])
   })
 })

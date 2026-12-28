@@ -5,22 +5,26 @@
 import { Array, HashSet, Option, Order, Record, pipe } from 'effect'
 import { AsyncData } from 'foldkit'
 
-import { type SiteData } from './model'
+import { type EvolutionTake, takeLabel } from './evolution'
+import { type CardData, type SiteData } from './model'
 import { type Track } from './player'
 import { type Mix, sitesOf } from './shared/mix'
-import { type Shelf } from './shared/shelf'
+import { type Collected, type Shelf } from './shared/shelf'
 import { Tape, type TapeRef, originOf, parseRef, toRef } from './shared/tapeRef'
 import {
   type Site,
   type SiteAlbum,
+  type SiteCard,
   type SiteTrack,
   audioUrl,
   findTrack,
   isPlayable,
   songAudioUrl,
+  takeAudioUrl,
 } from './site'
 
 export type Sites = Readonly<Record<string, SiteData>>
+export type Cards = Readonly<Record<string, CardData>>
 
 export const loadedSite = (sites: Sites, origin: string): Option.Option<Site> =>
   Option.flatMap(Record.get(sites, origin), AsyncData.getData)
@@ -61,6 +65,20 @@ export const siteQueue = (site: Site): ReadonlyArray<Track> => [
     ),
   ),
 ]
+
+// An Evolution tape: every take the artist shared of one song, TK 01 first.
+export const evolutionQueue = (
+  site: Site,
+  track: SiteTrack,
+): ReadonlyArray<Track> =>
+  Array.map(track.evolution, take => ({
+    src: takeAudioUrl(site.origin, take.takeId),
+    origin: site.origin,
+    songId: track.songId,
+    title: `${track.title} · ${takeLabel(take)}`,
+    detail: `${site.name} · Evolution`,
+    maybeDurationMs: take.maybeDurationMs,
+  }))
 
 export const songQueue = (site: Site, songId: string): ReadonlyArray<Track> =>
   Option.match(findTrack(site, songId), {
@@ -186,9 +204,12 @@ export interface InboxItem {
   readonly artist: string
   readonly songId: string
   readonly title: string
-  readonly kind: 'Released' | 'ComingSoon'
+  // NewTake: a take the artist shared in an Evolution tape the fan collected,
+  // after they collected it.
+  readonly kind: 'Released' | 'ComingSoon' | 'NewTake'
   readonly maybeReleasedAt: Option.Option<number>
   readonly isUnread: boolean
+  readonly maybeTake: Option.Option<EvolutionTake>
 }
 
 const INBOX_PREF = 'inbox.readAt'
@@ -228,6 +249,7 @@ export const inboxItems = (
                 artist: site.name,
                 songId: track.songId,
                 title: track.title,
+                maybeTake: Option.none(),
               }
               if (!isPlayable(track)) {
                 return Option.some({
@@ -252,37 +274,136 @@ export const inboxItems = (
         ),
     }),
   )
-  return Array.sort(items, byNewest)
+  return Array.sort([...items, ...newTakeItems(shelf, sites, readAt)], byNewest)
 }
+
+const evolutionTapes = (
+  shelf: Shelf,
+): ReadonlyArray<{
+  readonly collected: Collected
+  readonly origin: string
+  readonly songId: string
+}> =>
+  Array.getSomes(
+    Array.map(shelf.tapes, collected =>
+      Option.flatMap(parseRef(collected.ref), tape =>
+        tape._tag === 'Evolution'
+          ? Option.some({
+              collected,
+              origin: tape.origin,
+              songId: tape.songId,
+            })
+          : Option.none(),
+      ),
+    ),
+  )
+
+// NOTE: Only tapes collected by an app that remembers the takes it saw can
+// tell new takes from old ones; tapes collected before that show none.
+const newTakeItems = (
+  shelf: Shelf,
+  sites: Sites,
+  readAt: number,
+): ReadonlyArray<InboxItem> =>
+  Array.flatMap(evolutionTapes(shelf), ({ collected, origin, songId }) =>
+    Array.isReadonlyArrayEmpty(collected.seenTakes)
+      ? []
+      : Option.match(
+          Option.flatMap(loadedSite(sites, origin), site =>
+            Option.map(findTrack(site, songId), track => ({ site, track })),
+          ),
+          {
+            onNone: () => [],
+            onSome: ({ site, track }) =>
+              Array.map(
+                Array.filter(
+                  track.evolution,
+                  take => !Array.contains(collected.seenTakes, take.takeId),
+                ),
+                (take): InboxItem => {
+                  const maybeAt = Option.orElse(
+                    take.maybeSharedAt,
+                    () => take.maybeRecordedAt,
+                  )
+                  return {
+                    origin,
+                    artist: site.name,
+                    songId,
+                    title: `${takeLabel(take)} added to ${track.title}`,
+                    kind: 'NewTake',
+                    maybeReleasedAt: maybeAt,
+                    isUnread: Option.match(maybeAt, {
+                      onNone: () => collected.collectedAt > readAt,
+                      onSome: at => at > readAt,
+                    }),
+                    maybeTake: Option.some(take),
+                  }
+                },
+              ),
+          },
+        ),
+  )
 
 export const unreadCount = (shelf: Shelf, sites: Sites): number =>
   Array.length(Array.filter(inboxItems(shelf, sites), item => item.isUnread))
 
 // EXPLORE: walk the webring two hops from the artists a fan follows, on the
-// device. No index server; each site lists its own neighbors.
+// device. No index server; each site lists its own neighbors in its
+// manifest, and Tapes reads those manifests (cards) one hop at a time.
+
+export type ExploreStatus = 'Reading' | 'Ok' | 'Unreachable'
 
 export interface ExploreSite {
   readonly origin: string
   readonly name: string
+  readonly tagline: string
   readonly hop: 1 | 2
   readonly via: ReadonlyArray<string>
+  // They list each other: the site lists (one of) who led here back.
   readonly isMutual: boolean
+  readonly status: ExploreStatus
 }
 
 export const MAX_EXPLORE_SITES = 40
 
-const neighborsOf = (sites: Sites, origin: string) =>
-  Option.match(loadedSite(sites, origin), {
-    onNone: () => [],
-    onSome: site => site.neighbors,
-  })
+const loadedCard = (cards: Cards, origin: string): Option.Option<SiteCard> =>
+  Option.flatMap(Record.get(cards, origin), AsyncData.getData)
 
-const listsOrigin = (sites: Sites, from: string, to: string): boolean =>
-  Array.some(neighborsOf(sites, from), neighbor => neighbor.origin === to)
+const neighborsOf = (sites: Sites, cards: Cards, origin: string) =>
+  Option.getOrElse(
+    Option.orElse(
+      Option.map(loadedSite(sites, origin), site => site.neighbors),
+      () => Option.map(loadedCard(cards, origin), card => card.neighbors),
+    ),
+    () => [],
+  )
+
+const listsOrigin = (
+  sites: Sites,
+  cards: Cards,
+  from: string,
+  to: string,
+): boolean =>
+  Array.some(
+    neighborsOf(sites, cards, from),
+    neighbor => neighbor.origin === to,
+  )
+
+const statusOf = (sites: Sites, cards: Cards, origin: string): ExploreStatus =>
+  Option.isSome(loadedSite(sites, origin)) ||
+  Option.isSome(loadedCard(cards, origin))
+    ? 'Ok'
+    : Option.exists(Record.get(cards, origin), data => data._tag === 'Failure')
+      ? 'Unreachable'
+      : 'Reading'
+
+const statusRank = (status: ExploreStatus): number =>
+  status === 'Ok' ? 0 : status === 'Reading' ? 1 : 2
 
 export const exploreSites = (
   shelf: Shelf,
   sites: Sites,
+  cards: Cards,
 ): ReadonlyArray<ExploreSite> => {
   const followed = HashSet.fromIterable(
     Array.map(shelf.following, follow => follow.origin),
@@ -293,7 +414,7 @@ export const exploreSites = (
     hop: 1 | 2,
   ): ReadonlyArray<ExploreSite> => {
     const found = Array.flatMap(from, origin =>
-      Array.map(neighborsOf(sites, origin), neighbor => ({
+      Array.map(neighborsOf(sites, cards, origin), neighbor => ({
         neighbor,
         via: origin,
       })),
@@ -305,60 +426,80 @@ export const exploreSites = (
     const grouped = Array.groupBy(fresh, ({ neighbor }) => neighbor.origin)
     return Array.map(Record.values(grouped), group => {
       const [first] = group
-      const via = Array.dedupe(Array.map(group, ({ via: origin }) => origin))
+      const origin = first.neighbor.origin
+      const via = Array.dedupe(Array.map(group, ({ via: from }) => from))
+      const maybeCard = Option.orElse(loadedCard(cards, origin), () =>
+        Option.map(loadedSite(sites, origin), site => ({
+          name: site.name,
+          tagline: site.tagline,
+        })),
+      )
       return {
-        origin: first.neighbor.origin,
-        name: Option.getOrElse(
-          Option.map(
-            loadedSite(sites, first.neighbor.origin),
-            site => site.name,
-          ),
-          () => first.neighbor.name,
-        ),
+        origin,
+        name: Option.match(maybeCard, {
+          onNone: () => first.neighbor.name,
+          onSome: card => card.name,
+        }),
+        tagline: Option.match(maybeCard, {
+          onNone: () => '',
+          onSome: card => card.tagline,
+        }),
         hop,
         via,
-        isMutual: Array.some(via, origin =>
-          listsOrigin(sites, first.neighbor.origin, origin),
+        isMutual: Array.some(via, from =>
+          listsOrigin(sites, cards, origin, from),
         ),
+        status: statusOf(sites, cards, origin),
       }
     })
   }
-  const hopOne = step(Array.fromIterable(followed), followed, 1)
+  const byRank = Order.combine(
+    Order.flip(
+      Order.mapInput(Order.Boolean, (site: ExploreSite) => site.isMutual),
+    ),
+    Order.mapInput(Order.Number, (site: ExploreSite) =>
+      statusRank(site.status),
+    ),
+  )
+  const hopOne = pipe(
+    step(Array.fromIterable(followed), followed, 1),
+    Array.sort(byRank),
+    Array.take(MAX_EXPLORE_SITES),
+  )
   const seenAfterOne = HashSet.union(
     followed,
     HashSet.fromIterable(Array.map(hopOne, site => site.origin)),
   )
-  const hopTwo = step(
-    Array.map(hopOne, site => site.origin),
-    seenAfterOne,
-    2,
-  )
-  return pipe(
-    [...hopOne, ...hopTwo],
-    Array.sort(
-      Order.combine(
-        Order.mapInput(Order.Number, (site: ExploreSite) => site.hop),
-        Order.flip(
-          Order.mapInput(Order.Boolean, (site: ExploreSite) => site.isMutual),
-        ),
+  const hopTwo = pipe(
+    step(
+      Array.map(
+        Array.filter(hopOne, site => site.status === 'Ok'),
+        site => site.origin,
       ),
+      seenAfterOne,
+      2,
     ),
-    Array.take(MAX_EXPLORE_SITES),
+    Array.sort(byRank),
   )
+  return Array.take([...hopOne, ...hopTwo], MAX_EXPLORE_SITES)
 }
 
-// The sites Explore needs read: who the fan follows, and their neighbors.
-export const exploreOrigins = (
+// The sites Explore needs read, as whole sites: everyone the fan follows.
+export const exploreOrigins = (shelf: Shelf): ReadonlyArray<string> =>
+  Array.map(shelf.following, follow => follow.origin)
+
+// The sites Explore needs read, as cards (manifests only): every site on the
+// walk so far. Reading a hop-one card reveals hop two; reading hop two's
+// cards tells whether they list back (mutual) and their names.
+export const exploreCardOrigins = (
   shelf: Shelf,
   sites: Sites,
+  cards: Cards,
 ): ReadonlyArray<string> =>
-  Array.dedupe([
-    ...Array.map(shelf.following, follow => follow.origin),
-    ...Array.map(
-      Array.filter(exploreSites(shelf, sites), site => site.hop === 1),
-      site => site.origin,
-    ),
-  ])
+  Array.filter(
+    Array.map(exploreSites(shelf, sites, cards), site => site.origin),
+    origin => !Record.has(sites, origin),
+  )
 
 // TAPES
 
@@ -367,6 +508,7 @@ export interface TapeSnapshot {
   readonly title: string
   readonly artist: string
   readonly trackCount: number
+  readonly seenTakes: ReadonlyArray<string>
 }
 
 export const albumTape = (site: Site, album: SiteAlbum): TapeSnapshot => ({
@@ -374,6 +516,7 @@ export const albumTape = (site: Site, album: SiteAlbum): TapeSnapshot => ({
   title: album.title,
   artist: site.name,
   trackCount: album.tracks.length,
+  seenTakes: [],
 })
 
 export const songTape = (site: Site, track: SiteTrack): TapeSnapshot => ({
@@ -381,6 +524,15 @@ export const songTape = (site: Site, track: SiteTrack): TapeSnapshot => ({
   title: track.title,
   artist: site.name,
   trackCount: 1,
+  seenTakes: [],
+})
+
+export const evolutionTape = (site: Site, track: SiteTrack): TapeSnapshot => ({
+  ref: toRef(Tape.Evolution({ origin: site.origin, songId: track.songId })),
+  title: track.title,
+  artist: site.name,
+  trackCount: track.evolution.length,
+  seenTakes: Array.map(track.evolution, take => take.takeId),
 })
 
 export const mixTape = (code: string, mix: Mix): TapeSnapshot => ({
@@ -388,6 +540,7 @@ export const mixTape = (code: string, mix: Mix): TapeSnapshot => ({
   title: mix.title === '' ? 'Untitled mix' : mix.title,
   artist: mix.curator === '' ? 'A mixtape' : `Mixed by ${mix.curator}`,
   trackCount: mix.entries.length,
+  seenTakes: [],
 })
 
 // The cassette's shell colour: derived from the site, so one artist's tapes

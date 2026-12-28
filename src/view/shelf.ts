@@ -12,9 +12,9 @@ import {
   pointerState,
   pointerTitle,
 } from '../derive'
-import { formatDate, plural } from '../format'
+import { formatBytes, formatDate, plural } from '../format'
 import { Message } from '../message'
-import { type Model } from '../model'
+import { Download, type Model } from '../model'
 import {
   followingRouter,
   libraryRouter,
@@ -191,16 +191,19 @@ const tapeCard = (tape: Collected, model: Model, h: H): Html => {
           h.p(
             [h.Class('truncate text-xs text-ink-soft')],
             [
-              `${tape.artist} · ${Option.match(maybeTape, {
-                onNone: () => 'Tape',
-                onSome: parsed =>
-                  Tape.match(parsed, {
-                    Album: () => 'Album',
-                    Song: () => 'Single',
-                    Evolution: () => 'Evolution',
-                    Mix: () => 'Mixtape',
-                  }),
-              })}`,
+              `${isSavedOffline(model, tape.ref) ? '⤓ ' : ''}${tape.artist} · ${Option.match(
+                maybeTape,
+                {
+                  onNone: () => 'Tape',
+                  onSome: parsed =>
+                    Tape.match(parsed, {
+                      Album: () => 'Album',
+                      Song: () => 'Single',
+                      Evolution: () => 'Evolution',
+                      Mix: () => 'Mixtape',
+                    }),
+                },
+              )}`,
             ],
           ),
         ],
@@ -208,6 +211,86 @@ const tapeCard = (tape: Collected, model: Model, h: H): Html => {
     ],
   )
 }
+
+const isSavedOffline = (model: Model, ref: string): boolean =>
+  Option.exists(
+    Record.get(model.downloads, ref),
+    download => download._tag === 'Saved',
+  )
+
+// OFFLINE: what this device keeps for listening without a connection.
+
+const downloadStatus = (download: Download): string =>
+  Download.match(download, {
+    Saving: ({ done, tracks }) => `Saving ${done}/${tracks.length}…`,
+    Saved: ({ bytes, tracks }) =>
+      `${plural(tracks.length, 'song', 'songs')} · ${formatBytes(bytes)}`,
+    Failed: ({ done, tracks }) => `Stopped at ${done}/${tracks.length}`,
+  })
+
+const offlinePanel = (model: Model, h: H): Html =>
+  Array.match(Record.toEntries(model.downloads), {
+    onEmpty: () => h.empty,
+    onNonEmpty: entries => {
+      const totalBytes = Array.reduce(
+        entries,
+        0,
+        (sum, [, download]) => sum + download.bytes,
+      )
+      return h.section(
+        [h.Class('mt-8'), h.AriaLabel('Saved on this device')],
+        [
+          h.div(
+            [h.Class('flex items-baseline justify-between gap-3 px-1')],
+            [
+              h.h2([h.Class('label')], ['On this device']),
+              h.p(
+                [h.Class('font-mono text-[11px] text-ink-faint')],
+                [`${formatBytes(totalBytes)} · plays offline`],
+              ),
+            ],
+          ),
+          h.ul(
+            [h.Class('panel mt-2 divide-y divide-paper-dark/70 px-3')],
+            Array.map(entries, ([ref, download]) =>
+              h.keyed('li')(
+                ref,
+                [h.Class('flex items-center gap-3 py-2')],
+                [
+                  h.a(
+                    [h.Href(tapeHref(ref)), h.Class('min-w-0 flex-1')],
+                    [
+                      h.p(
+                        [h.Class('truncate text-sm font-medium')],
+                        [download.title === '' ? 'Untitled' : download.title],
+                      ),
+                      h.p(
+                        [
+                          h.Class(
+                            'truncate font-mono text-[11px] text-ink-faint',
+                          ),
+                        ],
+                        [`${download.artist} · ${downloadStatus(download)}`],
+                      ),
+                    ],
+                  ),
+                  h.button(
+                    [
+                      h.Type('button'),
+                      h.Class('chip shrink-0 hover:text-signal'),
+                      h.AriaLabel(`Remove ${download.title} from this device`),
+                      h.OnClick(Message.ClickedRemoveOffline({ ref })),
+                    ],
+                    [download._tag === 'Saving' ? 'Cancel' : 'Remove'],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      )
+    },
+  })
 
 export const shelfView = (model: Model, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
@@ -238,6 +321,7 @@ export const shelfView = (model: Model, h: H): Html => {
             Array.map(tapes, tape => tapeCard(tape, model, h)),
           ),
       }),
+      offlinePanel(model, h),
       dockView(
         isPlayerActive,
         [

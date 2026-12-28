@@ -5,7 +5,13 @@
 import { Array, Option, Record } from 'effect'
 import { Html, HtmlBuilder } from 'foldkit/html'
 
-import { albumQueue, albumTape, siteQueue, songTape } from '../derive'
+import {
+  albumQueue,
+  albumTape,
+  evolutionTape,
+  siteQueue,
+  songTape,
+} from '../derive'
 import { formatDuration, indexLabel } from '../format'
 import { Message } from '../message'
 import { type Model } from '../model'
@@ -17,6 +23,7 @@ import {
   type SiteAlbum,
   type SiteTrack,
   findTrack,
+  hasEvolution,
   isPlayable,
   joinUrl,
 } from '../site'
@@ -54,6 +61,20 @@ const collectButton = (
         [label],
       )
 }
+
+// The way into a song's Evolution tape: the takes behind it, TK 01 onwards.
+const evolutionChip = (site: Site, track: SiteTrack, h: H): Html =>
+  h.a(
+    [
+      h.Href(tapeHref(evolutionTape(site, track).ref)),
+      h.Class('chip shrink-0 text-signal hover:bg-signal/10'),
+      h.Title(
+        `${track.evolution.length} takes of ${track.title}, as the artist shared them`,
+      ),
+      h.AriaLabel(`Evolution: ${track.evolution.length} takes`),
+    ],
+    [`EVO ${track.evolution.length}`],
+  )
 
 const trackRow = (
   model: Model,
@@ -133,6 +154,7 @@ const trackRow = (
               h.span([h.Class('chip')], ['Soon']),
             ],
           ),
+      hasEvolution(track) ? evolutionChip(site, track, h) : h.empty,
       trailing,
       isPlayable(track)
         ? heartButton(
@@ -224,6 +246,14 @@ const linkedSongCard = (
               h.p([h.Class('marker truncate text-xl')], [track.title]),
             ],
           ),
+          hasEvolution(track)
+            ? collectButton(
+                model,
+                evolutionTape(site, track),
+                `+ Evolution · ${track.evolution.length} takes`,
+                h,
+              )
+            : h.empty,
           isPlayable(track)
             ? h.button(
                 [

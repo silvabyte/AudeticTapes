@@ -82,6 +82,9 @@ export const TapeValue = Schema.Struct({
   artist: Schema.String,
   trackCount: Schema.Number,
   collectedAt: Schema.Number,
+  // Evolution tapes: the takes shared when it was collected, so the Inbox can
+  // say which takes came later. Absent from other tapes and older apps.
+  seenTakes: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type TapeValue = typeof TapeValue.Type
 
@@ -116,6 +119,7 @@ export const Collected = Schema.Struct({
   artist: Schema.String,
   trackCount: Schema.Number,
   collectedAt: Schema.Number,
+  seenTakes: Schema.Array(Schema.String),
 })
 export type Collected = typeof Collected.Type
 
@@ -185,7 +189,14 @@ export const shelfOf = (ops: ReadonlyArray<Op>): Shelf => {
     tapes: Array.sort(
       somes(parsed('tape'), ([ref, value]) =>
         Option.flatMap(decodeTapeRef(ref), tapeRef =>
-          Option.map(decodeTape(value), tape => ({ ref: tapeRef, ...tape })),
+          Option.map(decodeTape(value), tape => ({
+            ref: tapeRef,
+            title: tape.title,
+            artist: tape.artist,
+            trackCount: tape.trackCount,
+            collectedAt: tape.collectedAt,
+            seenTakes: tape.seenTakes ?? [],
+          })),
         ),
       ),
       newestFirst((tape: Collected) => tape.collectedAt),

@@ -1,6 +1,8 @@
 import { Duration, Effect, Option, Schema, Stream } from 'effect'
 import { ManagedResource, Subscription } from 'foldkit'
 
+import { openedUrls } from './appLinks'
+import { isNativeShell } from './appOrigin'
 import { deviceStoreResource } from './deviceStore'
 import { Message } from './message'
 import { type Model } from './model'
@@ -54,7 +56,7 @@ const syncTicks = Stream.mergeAll(
 export const subscriptions = Subscription.make<
   Model,
   Message,
-  Player.AudioElementService
+  Player.AudioOutputService
 >()(entry => ({
   audioEvents: entry(
     { isAudioReady: Schema.Boolean },
@@ -65,13 +67,24 @@ export const subscriptions = Subscription.make<
       dependenciesToStream: ({ isAudioReady }) =>
         Stream.when(
           Stream.unwrap(
-            Player.AudioElement.get.pipe(
+            Player.AudioOutput.get.pipe(
               Effect.map(Player.streamAudioEvents),
               Effect.orElseSucceed(() => Stream.empty),
             ),
           ),
           Effect.sync(() => isAudioReady),
         ).pipe(Stream.map(message => Message.GotPlayerMessage({ message }))),
+    },
+  ),
+  appLinks: entry(
+    { isNative: Schema.Boolean },
+    {
+      modelToDependencies: () => ({ isNative: isNativeShell }),
+      dependenciesToStream: ({ isNative }) =>
+        Stream.when(
+          openedUrls,
+          Effect.sync(() => isNative),
+        ).pipe(Stream.map(href => Message.OpenedAppLink({ href }))),
     },
   ),
   lockerSync: entry(

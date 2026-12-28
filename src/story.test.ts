@@ -1,6 +1,7 @@
 import { Option, Redacted } from 'effect'
 import { Command, given, message, model, story } from 'foldkit/story'
 import { modifyFields } from 'foldkit/struct'
+import { fromString } from 'foldkit/url'
 import { describe, expect, test } from 'vitest'
 
 import { Edit } from './edits'
@@ -11,6 +12,7 @@ import { pairingFragment } from './shared/lockerCrypto'
 import { booted, initAt, opsOf, wrens } from './test/fixtures'
 import {
   JoinWithSecret,
+  NavigateInternal,
   RecordEdits,
   Redirect,
   SyncLocker,
@@ -65,6 +67,54 @@ describe('boot', () => {
           'Failed',
         )
       }),
+    )
+  })
+})
+
+describe('links opened before the app is ready', () => {
+  test('a mix link that arrives while storage is opening keeps its mix', () => {
+    const mixUrl = Option.getOrThrow(
+      fromString('https://tapes.audetic.link/m#M1.notamix'),
+    )
+    story(
+      update,
+      given(initAt('https://tapes.audetic.link/')),
+      message(Message.ChangedUrl({ url: mixUrl })),
+      model(waiting => {
+        expect(waiting.page._tag).toBe('Starting')
+        expect(Redacted.value(waiting.bootFragment)).toBe('M1.notamix')
+      }),
+      message(
+        Message.SucceededLoadDevice({
+          device: { ops: [], isDurable: true, maybeLocker: Option.none() },
+        }),
+      ),
+      model(ready => {
+        expect(ready.page._tag).toBe('MixLink')
+        expect(Redacted.value(ready.bootFragment)).toBe('')
+      }),
+    )
+  })
+
+  test('the native app opens the link it was launched with', () => {
+    story(
+      update,
+      given(booted('https://tapes.audetic.link/')),
+      message(
+        Message.CompletedReadLaunchLink({
+          maybeHref: Option.some('https://tapes.audetic.link/explore'),
+        }),
+      ),
+      Command.expectExact(NavigateInternal({ url: '/explore' })),
+      Command.resolve(NavigateInternal, Message.CompletedNavigate()),
+    )
+    story(
+      update,
+      given(booted('https://tapes.audetic.link/')),
+      message(
+        Message.OpenedAppLink({ href: 'https://elsewhere.example/explore' }),
+      ),
+      Command.expectNone(),
     )
   })
 })

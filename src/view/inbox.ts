@@ -4,39 +4,86 @@
 import { Array, Option } from 'effect'
 import { Html, HtmlBuilder } from 'foldkit/html'
 
-import { type InboxItem, inboxItems, loadedSite, songQueue } from '../derive'
+import {
+  type InboxItem,
+  evolutionQueue,
+  inboxItems,
+  loadedSite,
+  songQueue,
+} from '../derive'
 import { formatDate, plural } from '../format'
 import { Message } from '../message'
 import { type Model } from '../model'
-import { followingRouter, siteHref } from '../route'
+import { followingRouter, siteHref, tapeHref } from '../route'
 import { hostOf } from '../shared/origin'
+import { Tape, toRef } from '../shared/tapeRef'
+import { findTrack, takeAudioUrl } from '../site'
 import { deckView, dockView, emptyView, sectionTitle } from '../ui'
 import { isSongPlaying, viewContext } from './context'
 
 type H = HtmlBuilder<Message>
 
-const itemKey = (item: InboxItem): string => `${item.origin} ${item.songId}`
+const itemKey = (item: InboxItem): string =>
+  Option.match(item.maybeTake, {
+    onNone: () => `${item.origin} ${item.songId}`,
+    onSome: take => `${item.origin} ${item.songId} ${take.takeId}`,
+  })
 
-const playButton = (model: Model, item: InboxItem, h: H): Html =>
+// A new Evolution take plays from that take on through the rest of the tape.
+const itemQueue = (model: Model, item: InboxItem) =>
   Option.match(loadedSite(model.sites, item.origin), {
-    onNone: () => h.empty,
-    onSome: site => {
-      const queue = songQueue(site, item.songId)
-      const isNowPlaying = isSongPlaying(model, item.origin, item.songId)
-      return Array.isReadonlyArrayNonEmpty(queue)
-        ? h.button(
-            [
-              h.Type('button'),
-              h.Class(
-                `key size-10 shrink-0 px-0 ${isNowPlaying ? 'key-signal' : ''}`,
-              ),
-              h.AriaLabel(`Play ${item.title}`),
-              h.OnClick(Message.ClickedPlay({ queue, startIndex: 0 })),
-            ],
-            [isNowPlaying ? '♪' : '▶'],
-          )
-        : h.empty
-    },
+    onNone: () => ({ queue: [], startIndex: 0 }),
+    onSome: site =>
+      Option.match(item.maybeTake, {
+        onNone: () => ({ queue: songQueue(site, item.songId), startIndex: 0 }),
+        onSome: take =>
+          Option.match(findTrack(site, item.songId), {
+            onNone: () => ({ queue: [], startIndex: 0 }),
+            onSome: track => {
+              const queue = evolutionQueue(site, track)
+              return {
+                queue,
+                startIndex: Option.getOrElse(
+                  Array.findFirstIndex(
+                    queue,
+                    queued =>
+                      queued.src === takeAudioUrl(site.origin, take.takeId),
+                  ),
+                  () => 0,
+                ),
+              }
+            },
+          }),
+      }),
+  })
+
+const playButton = (model: Model, item: InboxItem, h: H): Html => {
+  const { queue, startIndex } = itemQueue(model, item)
+  const isNowPlaying =
+    Option.isNone(item.maybeTake) &&
+    isSongPlaying(model, item.origin, item.songId)
+  return Array.isReadonlyArrayNonEmpty(queue)
+    ? h.button(
+        [
+          h.Type('button'),
+          h.Class(
+            `key size-10 shrink-0 px-0 ${isNowPlaying ? 'key-signal' : ''}`,
+          ),
+          h.AriaLabel(`Play ${item.title}`),
+          h.OnClick(Message.ClickedPlay({ queue, startIndex })),
+        ],
+        [isNowPlaying ? '♪' : '▶'],
+      )
+    : h.empty
+}
+
+const itemHref = (item: InboxItem): string =>
+  Option.match(item.maybeTake, {
+    onNone: () => siteHref(item.origin, Option.some(item.songId)),
+    onSome: () =>
+      tapeHref(
+        toRef(Tape.Evolution({ origin: item.origin, songId: item.songId })),
+      ),
   })
 
 const itemRow = (model: Model, item: InboxItem, h: H): Html =>
@@ -54,10 +101,7 @@ const itemRow = (model: Model, item: InboxItem, h: H): Html =>
         [],
       ),
       h.a(
-        [
-          h.Href(siteHref(item.origin, Option.some(item.songId))),
-          h.Class('min-w-0 flex-1'),
-        ],
+        [h.Href(itemHref(item)), h.Class('min-w-0 flex-1')],
         [
           h.p(
             [
@@ -93,7 +137,7 @@ const itemList = (model: Model, items: ReadonlyArray<InboxItem>, h: H): Html =>
 export const inboxView = (model: Model, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
   const items = inboxItems(shelf, model.sites)
-  const released = Array.filter(items, item => item.kind === 'Released')
+  const released = Array.filter(items, item => item.kind !== 'ComingSoon')
   const comingSoon = Array.filter(items, item => item.kind === 'ComingSoon')
   const unread = Array.length(Array.filter(released, item => item.isUnread))
   return h.div(
@@ -104,11 +148,7 @@ export const inboxView = (model: Model, h: H): Html => {
           h.p([h.Class('label')], ['Inbox']),
           h.p(
             [h.Class('mt-1 text-lg text-deck-ink')],
-            [
-              unread === 0
-                ? 'All caught up'
-                : plural(unread, 'new song', 'new songs'),
-            ],
+            [unread === 0 ? 'All caught up' : `${unread} new`],
           ),
           h.p(
             [h.Class('text-xs text-deck-dim')],

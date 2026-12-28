@@ -1,31 +1,31 @@
-import { Array, Effect, Number, Option, Queue, Schema, Stream } from 'effect'
-import { Command, ManagedResource, Submodel, type Update } from 'foldkit'
+import {
+  Array,
+  Effect,
+  Match,
+  Number,
+  Option,
+  Queue,
+  Schema,
+  Stream,
+} from 'effect'
+import { Command, type ManagedResource, Submodel, type Update } from 'foldkit'
 import { Html, HtmlBuilder } from 'foldkit/html'
 import { defineMessageUnion } from 'foldkit/message'
 import { defineTaggedUnion } from 'foldkit/schema'
 import { modifyFields } from 'foldkit/struct'
 
+import { makeNativeOutput } from './audio/native'
+import { type AudioEvent, AudioOutput } from './audio/output'
+import { hasNativeAudio } from './audio/plugin'
+import { makeWebOutput } from './audio/web'
 import { formatDuration } from './format'
+import { Track } from './track'
 
 // DOMAIN
 
-// NOTE: Audio always streams straight from the artist's own Takes site
-// (Open Doors gives public takes CORS and range support). Tapes never hosts
-// or proxies it.
-export const Track = Schema.Struct({
-  // Absolute URL on the artist's site.
-  src: Schema.String,
-  origin: Schema.String,
-  songId: Schema.String,
-  title: Schema.String,
-  detail: Schema.String,
-  maybeDurationMs: Schema.Option(Schema.Number),
-})
-export type Track = typeof Track.Type
+export { Track, isSameRecording } from './track'
 
-export const AudioElement =
-  ManagedResource.tag<HTMLAudioElement>()('AudioElement')
-export type AudioElementService = ManagedResource.ServiceOf<typeof AudioElement>
+export { AudioOutput, type AudioOutputService } from './audio/output'
 
 // MODEL
 
@@ -96,8 +96,11 @@ export const Message = defineMessageUnion({
   AudioPaused: {},
   AudioEnded: {},
   AudioFailed: {},
-  MediaSessionRequestedNext: {},
-  MediaSessionRequestedPrevious: {},
+  RemoteRequestedPlay: {},
+  RemoteRequestedPause: {},
+  RemoteRequestedNext: {},
+  RemoteRequestedPrevious: {},
+  RemoteRequestedSeek: { positionMs: Schema.Number },
   CompletedLoadTrack: {},
   CompletedResume: {},
   CompletedPause: {},
@@ -115,30 +118,30 @@ const describePlayError = (error: unknown): string =>
     : 'This song could not be played. The artist’s site may be offline.'
 
 export const LoadTrack = Command.define('LoadTrack', {
-  args: { track: Track },
+  args: {
+    track: Track,
+    hasPrevious: Schema.Boolean,
+    hasNext: Schema.Boolean,
+  },
   messages: [Message.CompletedLoadTrack, Message.FailedPlay],
-  execute: ({ track }) =>
-    AudioElement.get.pipe(
-      Effect.flatMap(audio =>
+  execute: ({ track, hasPrevious, hasNext }) =>
+    AudioOutput.get.pipe(
+      Effect.flatMap(output =>
         Effect.tryPromise({
-          try: () => {
-            audio.src = track.src
-            if ('mediaSession' in navigator) {
-              navigator.mediaSession.metadata = new MediaMetadata({
+          try: () =>
+            output.load(
+              track.src,
+              {
                 title: track.title,
                 artist: track.detail,
                 album: 'Audetic Tapes',
-                artwork: [
-                  {
-                    src: '/icons/icon-512.png',
-                    sizes: '512x512',
-                    type: 'image/png',
-                  },
-                ],
-              })
-            }
-            return audio.play()
-          },
+                knownDurationMs: Option.getOrElse(
+                  track.maybeDurationMs,
+                  () => 0,
+                ),
+              },
+              { hasPrevious, hasNext },
+            ),
           catch: describePlayError,
         }),
       ),
@@ -154,9 +157,12 @@ export const LoadTrack = Command.define('LoadTrack', {
 
 const Resume = Command.define('Resume', {
   messages: [Message.CompletedResume, Message.FailedPlay],
-  execute: AudioElement.get.pipe(
-    Effect.flatMap(audio =>
-      Effect.tryPromise({ try: () => audio.play(), catch: describePlayError }),
+  execute: AudioOutput.get.pipe(
+    Effect.flatMap(output =>
+      Effect.tryPromise({
+        try: () => output.resume(),
+        catch: describePlayError,
+      }),
     ),
     Effect.as(Message.CompletedResume()),
     Effect.catchTag('ResourceNotAvailable', () =>
@@ -170,8 +176,8 @@ const Resume = Command.define('Resume', {
 
 const Pause = Command.define('Pause', {
   messages: [Message.CompletedPause],
-  execute: AudioElement.get.pipe(
-    Effect.tap(audio => Effect.sync(() => audio.pause())),
+  execute: AudioOutput.get.pipe(
+    Effect.tap(output => Effect.sync(() => output.pause())),
     Effect.as(Message.CompletedPause()),
     Effect.orElseSucceed(() => Message.CompletedPause()),
   ),
@@ -179,14 +185,8 @@ const Pause = Command.define('Pause', {
 
 const StopAudio = Command.define('StopAudio', {
   messages: [Message.CompletedStopAudio],
-  execute: AudioElement.get.pipe(
-    Effect.tap(audio =>
-      Effect.sync(() => {
-        audio.pause()
-        audio.removeAttribute('src')
-        audio.load()
-      }),
-    ),
+  execute: AudioOutput.get.pipe(
+    Effect.tap(output => Effect.sync(() => output.stop())),
     Effect.as(Message.CompletedStopAudio()),
     Effect.orElseSucceed(() => Message.CompletedStopAudio()),
   ),
@@ -196,12 +196,8 @@ export const Seek = Command.define('Seek', {
   args: { positionMs: Schema.Number },
   messages: [Message.CompletedSeek],
   execute: ({ positionMs }) =>
-    AudioElement.get.pipe(
-      Effect.tap(audio =>
-        Effect.sync(() => {
-          audio.currentTime = positionMs / 1000
-        }),
-      ),
+    AudioOutput.get.pipe(
+      Effect.tap(output => Effect.sync(() => output.seek(positionMs))),
       Effect.as(Message.CompletedSeek()),
       Effect.orElseSucceed(() => Message.CompletedSeek()),
     ),
@@ -209,7 +205,11 @@ export const Seek = Command.define('Seek', {
 
 // UPDATE
 
-export type UpdateReturn = Update.Return<Model, Message, AudioElementService>
+export type UpdateReturn = Update.Return<
+  Model,
+  Message,
+  ManagedResource.ServiceOf<typeof AudioOutput>
+>
 
 const currentTrack = (model: Model): Option.Option<Track> =>
   Array.get(model.queue, model.index)
@@ -234,7 +234,13 @@ const startTrackAt = (model: Model, index: number): UpdateReturn =>
         durationMs: () => knownDurationMs(track),
         scrub: () => Scrub.Idle(),
       }),
-      commands: [LoadTrack({ track })],
+      commands: [
+        LoadTrack({
+          track,
+          hasPrevious: true,
+          hasNext: index + 1 < model.queue.length,
+        }),
+      ],
     }),
   })
 
@@ -325,6 +331,19 @@ export const informAudioFailed = (
   }),
 })
 
+// Back to the start of the song, or to the one before when it has only just
+// begun: what ⏮ does on every player.
+const previous = (model: Model): UpdateReturn =>
+  model.positionMs > RESTART_THRESHOLD_MS || model.index === 0
+    ? {
+        model: modifyFields(model, {
+          positionMs: () => 0,
+          scrub: () => Scrub.Seeking({ positionMs: 0 }),
+        }),
+        commands: [Seek({ positionMs: 0 })],
+      }
+    : startTrackAt(model, model.index - 1)
+
 export const update = (model: Model, message: Message) =>
   Message.match<UpdateReturn>(message, {
     ClickedTogglePlay: () =>
@@ -342,16 +361,7 @@ export const update = (model: Model, message: Message) =>
     ClickedNext: () =>
       hasNext(model) ? startTrackAt(model, model.index + 1) : { model },
 
-    ClickedPrevious: () =>
-      model.positionMs > RESTART_THRESHOLD_MS || model.index === 0
-        ? {
-            model: modifyFields(model, {
-              positionMs: () => 0,
-              scrub: () => Scrub.Seeking({ positionMs: 0 }),
-            }),
-            commands: [Seek({ positionMs: 0 })],
-          }
-        : startTrackAt(model, model.index - 1),
+    ClickedPrevious: () => previous(model),
 
     ClickedClose: () => ({
       model: modifyFields(model, {
@@ -442,11 +452,41 @@ export const update = (model: Model, message: Message) =>
             }),
           },
 
-    MediaSessionRequestedNext: () =>
+    RemoteRequestedPlay: () =>
+      Playback.match<UpdateReturn>(model.playback, {
+        Playing: () => ({ model }),
+        Loading: () => ({ model }),
+        Paused: () => ({
+          model: modifyFields(model, { playback: () => Playback.Loading() }),
+          commands: [Resume()],
+        }),
+        Stopped: () => startTrackAt(model, model.index),
+        Failed: () => startTrackAt(model, model.index),
+      }),
+
+    RemoteRequestedPause: () =>
+      model.playback._tag === 'Playing' || model.playback._tag === 'Loading'
+        ? { model, commands: [Pause()] }
+        : { model },
+
+    RemoteRequestedNext: () =>
       hasNext(model) ? startTrackAt(model, model.index + 1) : { model },
 
-    MediaSessionRequestedPrevious: () =>
-      model.index === 0 ? { model } : startTrackAt(model, model.index - 1),
+    RemoteRequestedPrevious: () => previous(model),
+
+    RemoteRequestedSeek: ({ positionMs }) => {
+      const target = Number.clamp(positionMs, {
+        minimum: 0,
+        maximum: Math.max(model.durationMs, positionMs),
+      })
+      return {
+        model: modifyFields(model, {
+          positionMs: () => target,
+          scrub: () => Scrub.Seeking({ positionMs: target }),
+        }),
+        commands: [Seek({ positionMs: target })],
+      }
+    },
 
     FailedPlay: ({ reason }) => ({
       model: modifyFields(model, {
@@ -464,89 +504,43 @@ export const update = (model: Model, message: Message) =>
 // MANAGED RESOURCE
 
 export const audioResource = {
-  resource: AudioElement,
+  resource: AudioOutput,
   acquire: () =>
-    Effect.sync(() => {
-      const audio = new Audio()
-      // NOTE: Metadata only: Tapes never prefetches whole songs, which keeps
-      // artists' free-plan request budgets for actual listening.
-      // No crossOrigin: plain media playback needs no CORS, so even sites
-      // older than Open Doors play.
-      audio.preload = 'metadata'
-      return audio
-    }),
-  release: (audio: HTMLAudioElement) =>
-    Effect.sync(() => {
-      audio.pause()
-      audio.removeAttribute('src')
-    }),
+    Effect.sync(() =>
+      hasNativeAudio() ? makeNativeOutput() : makeWebOutput(),
+    ),
+  release: (output: AudioOutput) => Effect.sync(() => output.stop()),
 }
 
 // SUBSCRIPTION
 
-const MEDIA_SESSION_ACTIONS: ReadonlyArray<MediaSessionAction> = [
-  'play',
-  'pause',
-  'nexttrack',
-  'previoustrack',
-]
+const toMessage = (event: AudioEvent): Message =>
+  Match.valueTags(event, {
+    Time: ({ positionMs, durationMs }) =>
+      Message.AudioReportedTime({
+        positionMs,
+        maybeDurationMs:
+          durationMs > 0 ? Option.some(durationMs) : Option.none(),
+      }),
+    Seeked: () => Message.AudioSeeked(),
+    Playing: () => Message.AudioStartedPlaying(),
+    Paused: () => Message.AudioPaused(),
+    Ended: () => Message.AudioEnded(),
+    Failed: () => Message.AudioFailed(),
+    RemotePlay: () => Message.RemoteRequestedPlay(),
+    RemotePause: () => Message.RemoteRequestedPause(),
+    RemoteNext: () => Message.RemoteRequestedNext(),
+    RemotePrevious: () => Message.RemoteRequestedPrevious(),
+    RemoteSeek: ({ positionMs }) => Message.RemoteRequestedSeek({ positionMs }),
+  })
 
-export const streamAudioEvents = (audio: HTMLAudioElement) =>
+export const streamAudioEvents = (output: AudioOutput) =>
   Stream.callback<Message>(queue =>
     Effect.acquireRelease(
-      Effect.sync(() => {
-        const offer = (message: Message) => Queue.offerUnsafe(queue, message)
-        const reportTime = () =>
-          offer(
-            Message.AudioReportedTime({
-              positionMs: audio.currentTime * 1000,
-              maybeDurationMs:
-                globalThis.Number.isFinite(audio.duration) && audio.duration > 0
-                  ? Option.some(audio.duration * 1000)
-                  : Option.none(),
-            }),
-          )
-        const listeners: ReadonlyArray<readonly [string, () => void]> = [
-          ['timeupdate', reportTime],
-          ['loadedmetadata', reportTime],
-          ['durationchange', reportTime],
-          ['seeked', () => offer(Message.AudioSeeked())],
-          ['playing', () => offer(Message.AudioStartedPlaying())],
-          ['pause', () => offer(Message.AudioPaused())],
-          ['ended', () => offer(Message.AudioEnded())],
-          ['error', () => offer(Message.AudioFailed())],
-        ]
-        Array.forEach(listeners, ([event, listener]) =>
-          audio.addEventListener(event, listener),
-        )
-
-        const mediaActions: Record<string, () => void> = {
-          play: () => offer(Message.ClickedTogglePlay()),
-          pause: () => offer(Message.ClickedTogglePlay()),
-          nexttrack: () => offer(Message.MediaSessionRequestedNext()),
-          previoustrack: () => offer(Message.MediaSessionRequestedPrevious()),
-        }
-        if ('mediaSession' in navigator) {
-          Array.forEach(MEDIA_SESSION_ACTIONS, action =>
-            navigator.mediaSession.setActionHandler(
-              action,
-              mediaActions[action] ?? null,
-            ),
-          )
-        }
-        return listeners
-      }),
-      listeners =>
-        Effect.sync(() => {
-          Array.forEach(listeners, ([event, listener]) =>
-            audio.removeEventListener(event, listener),
-          )
-          if ('mediaSession' in navigator) {
-            Array.forEach(MEDIA_SESSION_ACTIONS, action =>
-              navigator.mediaSession.setActionHandler(action, null),
-            )
-          }
-        }),
+      Effect.sync(() =>
+        output.listen(event => Queue.offerUnsafe(queue, toMessage(event))),
+      ),
+      unlisten => Effect.sync(unlisten),
     ).pipe(Effect.flatMap(() => Effect.never)),
   )
 

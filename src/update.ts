@@ -2,6 +2,7 @@ import {
   Array,
   Clock,
   Effect,
+  HashSet,
   Option,
   Record,
   Redacted,
@@ -13,8 +14,14 @@ import { UrlRequest, load, pushUrl, replaceUrl } from 'foldkit/navigation'
 import { modifyFields } from 'foldkit/struct'
 import { Url, toString as urlToString } from 'foldkit/url'
 
-import { tapesUrl } from './appOrigin'
-import { exploreOrigins, mixOrigins, shelfOrigins } from './derive'
+import { appPathOf, launchUrl } from './appLinks'
+import { isNativeShell, tapesUrl } from './appOrigin'
+import {
+  exploreCardOrigins,
+  exploreOrigins,
+  mixOrigins,
+  shelfOrigins,
+} from './derive'
 import {
   type DeviceStoreService,
   type StoreError,
@@ -22,8 +29,15 @@ import {
 } from './deviceStore'
 import { Edit, applyEdits } from './edits'
 import * as LockerClient from './lockerClient'
-import { type DeviceSummary, Message, type SyncSummary } from './message'
 import {
+  type DeviceSummary,
+  Message,
+  type SavedTape,
+  type SyncSummary,
+} from './message'
+import {
+  CardData,
+  Download,
   LinkShare,
   LockerFlow,
   LockerStatus,
@@ -34,6 +48,7 @@ import {
   SiteData,
   SyncState,
 } from './model'
+import * as OfflineStore from './offline/store'
 import * as Player from './player'
 import {
   AppRoute,
@@ -55,9 +70,10 @@ import { type Mix, fork, fromCode, toCode } from './shared/mix'
 import { normalizeOrigin } from './shared/origin'
 import { type Shelf, shelfOf } from './shared/shelf'
 import { Tape, parseRef } from './shared/tapeRef'
-import { loadSite } from './site'
+import { loadCard, loadSite } from './site'
+import { Track } from './track'
 
-type Services = Player.AudioElementService | DeviceStoreService
+type Services = Player.AudioOutputService | DeviceStoreService
 export type UpdateReturn = Update.Return<Model, Message, Services>
 
 const CURATOR_PREF = 'curator'
@@ -88,6 +104,13 @@ const LoadExternal = Command.define('LoadExternal', {
 const describeError = (error: string | StoreError): string =>
   typeof error === 'string' ? error : error.reason
 
+export const ReadLaunchLink = Command.define('ReadLaunchLink', {
+  messages: [Message.CompletedReadLaunchLink],
+  execute: launchUrl.pipe(
+    Effect.map(maybeHref => Message.CompletedReadLaunchLink({ maybeHref })),
+  ),
+})
+
 export const LoadDevice = Command.define('LoadDevice', {
   messages: [Message.SucceededLoadDevice, Message.FailedLoadDevice],
   execute: LockerClient.loadDevice.pipe(
@@ -110,6 +133,119 @@ export const LoadSite = Command.define('LoadSite', {
         Effect.succeed(Message.FailedLoadSite({ origin, reason })),
       ),
     ),
+})
+
+export const LoadCard = Command.define('LoadCard', {
+  args: { origin: Schema.String },
+  messages: [Message.SucceededLoadCard, Message.FailedLoadCard],
+  execute: ({ origin }) =>
+    loadCard(origin).pipe(
+      Effect.map(card => Message.SucceededLoadCard({ origin, card })),
+      Effect.catch(reason =>
+        Effect.succeed(Message.FailedLoadCard({ origin, reason })),
+      ),
+    ),
+})
+
+// OFFLINE COMMANDS
+
+const describeFailure = (error: unknown): string =>
+  error instanceof Error && error.message !== ''
+    ? error.message
+    : 'Something went wrong on this device.'
+
+export const LoadDownloads = Command.define('LoadDownloads', {
+  messages: [Message.SucceededLoadDownloads, Message.FailedLoadDownloads],
+  execute: Effect.tryPromise({
+    try: OfflineStore.listTapes,
+    catch: describeFailure,
+  }).pipe(
+    Effect.map(tapes => Message.SucceededLoadDownloads({ tapes })),
+    Effect.catch(reason =>
+      Effect.succeed(Message.FailedLoadDownloads({ reason })),
+    ),
+  ),
+})
+
+export const SaveTrack = Command.define('SaveTrack', {
+  args: { ref: Schema.String, src: Schema.String },
+  messages: [Message.SucceededSaveTrack, Message.FailedSaveTrack],
+  execute: ({ ref, src }) =>
+    Effect.gen(function* () {
+      const now = yield* Clock.currentTimeMillis
+      return yield* Effect.tryPromise({
+        try: () => OfflineStore.saveAudio(src, now),
+        catch: describeFailure,
+      })
+    }).pipe(
+      Effect.map(bytes => Message.SucceededSaveTrack({ ref, src, bytes })),
+      Effect.catch(reason =>
+        Effect.succeed(Message.FailedSaveTrack({ ref, src, reason })),
+      ),
+    ),
+})
+
+export const RecordDownload = Command.define('RecordDownload', {
+  args: {
+    ref: Schema.String,
+    title: Schema.String,
+    artist: Schema.String,
+    tracks: Schema.Array(Track),
+    bytes: Schema.Number,
+  },
+  messages: [Message.SucceededRecordDownload, Message.FailedRecordDownload],
+  execute: ({ ref, title, artist, tracks, bytes }) =>
+    Effect.gen(function* () {
+      const savedAt = yield* Clock.currentTimeMillis
+      yield* Effect.tryPromise({
+        try: () =>
+          OfflineStore.putTape({ ref, title, artist, tracks, bytes, savedAt }),
+        catch: describeFailure,
+      })
+      return savedAt
+    }).pipe(
+      Effect.map(savedAt => Message.SucceededRecordDownload({ ref, savedAt })),
+      Effect.catch(reason =>
+        Effect.succeed(Message.FailedRecordDownload({ ref, reason })),
+      ),
+    ),
+})
+
+const removeAudio = (srcs: ReadonlyArray<string>) =>
+  Effect.forEach(
+    srcs,
+    src =>
+      Effect.tryPromise(() => OfflineStore.removeAudio(src)).pipe(
+        Effect.ignore,
+      ),
+    { discard: true },
+  )
+
+export const RemoveDownload = Command.define('RemoveDownload', {
+  args: { ref: Schema.String, srcs: Schema.Array(Schema.String) },
+  messages: [Message.CompletedRemoveOffline],
+  execute: ({ ref, srcs }) =>
+    Effect.tryPromise(() => OfflineStore.deleteTape(ref)).pipe(
+      Effect.ignore,
+      Effect.andThen(removeAudio(srcs)),
+      Effect.as(Message.CompletedRemoveOffline({ ref })),
+    ),
+})
+
+export const RemoveAudio = Command.define('RemoveAudio', {
+  args: { srcs: Schema.Array(Schema.String) },
+  messages: [Message.CompletedRemoveAudio],
+  execute: ({ srcs }) =>
+    removeAudio(srcs).pipe(Effect.as(Message.CompletedRemoveAudio())),
+})
+
+export const RequestPersistence = Command.define('RequestPersistence', {
+  messages: [Message.CompletedRequestPersistence],
+  execute: Effect.promise(OfflineStore.requestPersistence).pipe(
+    Effect.map(isPersisted =>
+      Message.CompletedRequestPersistence({ isPersisted }),
+    ),
+  ),
 })
 
 export const RecordEdits = Command.define('RecordEdits', {
@@ -345,6 +481,33 @@ const refreshSites = (
     origins,
   )
 
+// Reads the card (manifest) of every site in `origins` not read or tried yet.
+export const ensureCards = (
+  model: Model,
+  origins: ReadonlyArray<string>,
+): UpdateReturn => {
+  const missing = Array.filter(
+    Array.dedupe(origins),
+    origin => origin !== '' && !Record.has(model.cards, origin),
+  )
+  return {
+    model: modifyFields(model, {
+      cards: cards =>
+        Array.reduce(missing, cards, (acc, origin) =>
+          Record.set(acc, origin, CardData.Loading()),
+        ),
+    }),
+    commands: Array.map(missing, origin => LoadCard({ origin })),
+  }
+}
+
+// One more step of the webring walk: read whatever the walk now reaches.
+const continueWalk = (model: Model): UpdateReturn =>
+  ensureCards(
+    model,
+    exploreCardOrigins(shelfOfModel(model), model.sites, model.cards),
+  )
+
 const record = (model: Model, edits: ReadonlyArray<Edit>): UpdateReturn => ({
   model,
   commands: [RecordEdits({ edits })],
@@ -414,10 +577,10 @@ const enterRoute = (
     Inbox: () =>
       ensureSites(withPage(routed, Page.Inbox()), shelfOrigins(shelf)),
     Explore: () =>
-      ensureSites(
-        withPage(routed, Page.Explore()),
-        exploreOrigins(shelf, routed.sites),
-      ),
+      Update.combine(withPage(routed, Page.Explore()), [
+        stepModel => ensureSites(stepModel, exploreOrigins(shelf)),
+        continueWalk,
+      ]),
     Mixes: () =>
       ensureSites(withPage(routed, Page.Mixes()), shelfOrigins(shelf)),
     Collect: ({ site, song }) => enterSite(site, song),
@@ -526,6 +689,8 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (
     isStorageDurable: true,
     locker: LockerStatus.Unknown(),
     sites: {},
+    cards: {},
+    downloads: {},
     player: Player.initModel(),
     maybeNotice: Option.none(),
     bootFragment: Redacted.make(fragmentOf(url)),
@@ -663,6 +828,70 @@ const moveEntry = <A>(
   )
 }
 
+// A link to Tapes that opened the native app: go where it points.
+const openAppLink = (
+  model: Model,
+  maybeHref: Option.Option<string>,
+): UpdateReturn =>
+  Option.match(Option.flatMap(maybeHref, appPathOf), {
+    onNone: () => ({ model }),
+    onSome: path => ({ model, commands: [NavigateInternal({ url: path })] }),
+  })
+
+// OFFLINE
+
+const savedDownload = (tape: SavedTape): Download =>
+  Download.Saved({
+    title: tape.title,
+    artist: tape.artist,
+    tracks: tape.tracks,
+    bytes: tape.bytes,
+    savedAt: tape.savedAt,
+  })
+
+const withDownload = (model: Model, ref: string, download: Download): Model =>
+  modifyFields(model, {
+    downloads: downloads => Record.set(downloads, ref, download),
+  })
+
+// Whether another saved (or saving) tape holds this song, so removing one
+// tape never deletes audio another still needs.
+const isAudioInUse = (model: Model, src: string): boolean =>
+  HashSet.has(
+    HashSet.fromIterable(
+      Array.flatMap(Record.values(model.downloads), download =>
+        Array.map(download.tracks, track => track.src),
+      ),
+    ),
+    src,
+  )
+
+// Saves the next track of a tape, one at a time, or records the tape once
+// every track is on the device.
+const continueSaving = (
+  model: Model,
+  ref: string,
+  download: Extract<Download, { readonly _tag: 'Saving' }>,
+): UpdateReturn =>
+  Option.match(Array.get(download.tracks, download.done), {
+    onNone: () => ({
+      model: withDownload(model, ref, Download.Saving(download)),
+      commands: [
+        RecordDownload({
+          ref,
+          title: download.title,
+          artist: download.artist,
+          tracks: download.tracks,
+          bytes: download.bytes,
+        }),
+      ],
+    }),
+    onSome: next => ({
+      model: withDownload(model, ref, Download.Saving(download)),
+      commands: [SaveTrack({ ref, src: next.src })],
+    }),
+  })
+
 const linkShareAfter = (outcome: ShareOutcome): LinkShare =>
   outcome === 'Shared'
     ? LinkShare.Shared()
@@ -681,8 +910,22 @@ export const update = (model: Model, message: Message) =>
         External: ({ href }) => ({ model, commands: [LoadExternal({ href })] }),
       }),
 
+    // NOTE: Before device storage answers, the route waits on the Starting
+    // page; its fragment (a mix, a pairing secret) waits with it.
     ChangedUrl: ({ url }) =>
-      enterRoute(model, urlToAppRoute(url), fragmentOf(url)),
+      enterRoute(
+        isBooted(model)
+          ? model
+          : modifyFields(model, {
+              bootFragment: () => Redacted.make(fragmentOf(url)),
+            }),
+        urlToAppRoute(url),
+        fragmentOf(url),
+      ),
+
+    OpenedAppLink: ({ href }) => openAppLink(model, Option.some(href)),
+
+    CompletedReadLaunchLink: ({ maybeHref }) => openAppLink(model, maybeHref),
 
     CompletedNavigate: () => ({ model }),
 
@@ -690,7 +933,14 @@ export const update = (model: Model, message: Message) =>
       model: modifyFields(model, { maybeNotice: () => Option.none() }),
     }),
 
-    AcquiredDeviceStore: () => ({ model, commands: [LoadDevice()] }),
+    AcquiredDeviceStore: () => ({
+      model,
+      commands: [
+        LoadDevice(),
+        LoadDownloads(),
+        ...(isNativeShell ? [ReadLaunchLink()] : []),
+      ],
+    }),
     ReleasedDeviceStore: () => ({ model }),
     FailedAcquireDeviceStore: ({ reason }) => ({
       model: withNotice(model, `Storage is unavailable: ${reason}`),
@@ -743,10 +993,7 @@ export const update = (model: Model, message: Message) =>
           Record.set(sites, origin, SiteData.Success({ data: site })),
       })
       return loaded.page._tag === 'Explore'
-        ? ensureSites(
-            loaded,
-            exploreOrigins(shelfOfModel(loaded), loaded.sites),
-          )
+        ? continueWalk(loaded)
         : { model: loaded }
     },
 
@@ -760,7 +1007,206 @@ export const update = (model: Model, message: Message) =>
     ClickedRetrySite: ({ origin }) => refreshSites(model, [origin]),
 
     ClickedRefreshSites: () =>
-      refreshSites(model, shelfOrigins(shelfOfModel(model))),
+      model.page._tag === 'Explore'
+        ? Update.combine(modifyFields(model, { cards: () => ({}) }), [
+            stepModel =>
+              refreshSites(stepModel, shelfOrigins(shelfOfModel(stepModel))),
+            continueWalk,
+          ])
+        : refreshSites(model, shelfOrigins(shelfOfModel(model))),
+
+    SucceededLoadCard: ({ origin, card }) => {
+      const loaded = modifyFields(model, {
+        cards: cards =>
+          Record.set(cards, origin, CardData.Success({ data: card })),
+      })
+      return loaded.page._tag === 'Explore'
+        ? continueWalk(loaded)
+        : { model: loaded }
+    },
+
+    FailedLoadCard: ({ origin, reason }) => ({
+      model: modifyFields(model, {
+        cards: cards =>
+          Record.set(cards, origin, CardData.Failure({ error: reason })),
+      }),
+    }),
+
+    SucceededLoadDownloads: ({ tapes }) => ({
+      model: modifyFields(model, {
+        downloads: downloads =>
+          Array.reduce(tapes, downloads, (acc, tape) =>
+            Record.has(acc, tape.ref)
+              ? acc
+              : Record.set(acc, tape.ref, savedDownload(tape)),
+          ),
+      }),
+    }),
+
+    FailedLoadDownloads: () => ({ model }),
+
+    ClickedSaveOffline: ({ ref, title, artist, tracks }) =>
+      Option.match(Array.head(tracks), {
+        onNone: () => ({
+          model: withNotice(model, 'Nothing on this tape can be saved yet.'),
+        }),
+        onSome: first =>
+          Option.exists(
+            Record.get(model.downloads, ref),
+            download => download._tag === 'Saving',
+          )
+            ? { model }
+            : {
+                model: withDownload(
+                  model,
+                  ref,
+                  Download.Saving({ title, artist, tracks, done: 0, bytes: 0 }),
+                ),
+                commands: [
+                  SaveTrack({ ref, src: first.src }),
+                  RequestPersistence(),
+                ],
+              },
+      }),
+
+    SucceededSaveTrack: ({ ref, src, bytes }) =>
+      Option.match(
+        Option.filter(
+          Record.get(model.downloads, ref),
+          download =>
+            download._tag === 'Saving' &&
+            Option.exists(
+              Array.get(download.tracks, download.done),
+              track => track.src === src,
+            ),
+        ),
+        {
+          onNone: () => ({
+            model,
+            commands: isAudioInUse(model, src)
+              ? []
+              : [RemoveAudio({ srcs: [src] })],
+          }),
+          onSome: download =>
+            download._tag === 'Saving'
+              ? continueSaving(model, ref, {
+                  ...download,
+                  done: download.done + 1,
+                  bytes: download.bytes + bytes,
+                })
+              : { model },
+        },
+      ),
+
+    FailedSaveTrack: ({ ref, reason }) =>
+      Option.match(Record.get(model.downloads, ref), {
+        onNone: () => ({ model }),
+        onSome: download =>
+          download._tag === 'Saving'
+            ? {
+                model: withDownload(
+                  model,
+                  ref,
+                  Download.Failed({
+                    title: download.title,
+                    artist: download.artist,
+                    tracks: download.tracks,
+                    done: download.done,
+                    bytes: download.bytes,
+                    reason,
+                  }),
+                ),
+              }
+            : { model },
+      }),
+
+    SucceededRecordDownload: ({ ref, savedAt }) =>
+      Option.match(Record.get(model.downloads, ref), {
+        onNone: () => ({ model }),
+        onSome: download =>
+          download._tag === 'Saving'
+            ? {
+                model: withDownload(
+                  model,
+                  ref,
+                  Download.Saved({
+                    title: download.title,
+                    artist: download.artist,
+                    tracks: download.tracks,
+                    bytes: download.bytes,
+                    savedAt,
+                  }),
+                ),
+              }
+            : { model },
+      }),
+
+    FailedRecordDownload: ({ ref, reason }) =>
+      Option.match(Record.get(model.downloads, ref), {
+        onNone: () => ({ model }),
+        onSome: download =>
+          download._tag === 'Saving'
+            ? {
+                model: withDownload(
+                  model,
+                  ref,
+                  Download.Failed({
+                    title: download.title,
+                    artist: download.artist,
+                    tracks: download.tracks,
+                    done: download.done,
+                    bytes: download.bytes,
+                    reason,
+                  }),
+                ),
+              }
+            : { model },
+      }),
+
+    ClickedRetrySave: ({ ref }) =>
+      Option.match(Record.get(model.downloads, ref), {
+        onNone: () => ({ model }),
+        onSome: download =>
+          download._tag === 'Failed'
+            ? continueSaving(
+                model,
+                ref,
+                Download.Saving({
+                  title: download.title,
+                  artist: download.artist,
+                  tracks: download.tracks,
+                  done: download.done,
+                  bytes: download.bytes,
+                }),
+              )
+            : { model },
+      }),
+
+    ClickedRemoveOffline: ({ ref }) =>
+      Option.match(Record.get(model.downloads, ref), {
+        onNone: () => ({ model }),
+        onSome: download => {
+          const removed = modifyFields(model, {
+            downloads: downloads => Record.remove(downloads, ref),
+          })
+          return {
+            model: removed,
+            commands: [
+              RemoveDownload({
+                ref,
+                srcs: Array.filter(
+                  Array.dedupe(Array.map(download.tracks, track => track.src)),
+                  src => !isAudioInUse(removed, src),
+                ),
+              }),
+            ],
+          }
+        },
+      }),
+
+    CompletedRemoveOffline: () => ({ model }),
+    CompletedRemoveAudio: () => ({ model }),
+    CompletedRequestPersistence: () => ({ model }),
 
     ClickedFollow: ({ origin, name }) =>
       record(model, [Edit.Follow({ origin, name })]),
@@ -769,8 +1215,10 @@ export const update = (model: Model, message: Message) =>
       record(model, [Edit.Save({ origin, songId, title, artist })]),
     ClickedUnsaveSong: ({ origin, songId }) =>
       record(model, [Edit.Unsave({ origin, songId })]),
-    ClickedCollectTape: ({ ref, title, artist, trackCount }) =>
-      record(model, [Edit.Collect({ ref, title, artist, trackCount })]),
+    ClickedCollectTape: ({ ref, title, artist, trackCount, seenTakes }) =>
+      record(model, [
+        Edit.Collect({ ref, title, artist, trackCount, seenTakes }),
+      ]),
     ClickedUncollectTape: ({ ref }) => record(model, [Edit.Uncollect({ ref })]),
     ClickedMarkInboxRead: () =>
       record(model, [Edit.MarkPrefNow({ name: 'inbox.readAt' })]),

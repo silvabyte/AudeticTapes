@@ -210,4 +210,65 @@ describe('player', () => {
       [LoadTrack.name],
     )
   })
+
+  test('lock-screen pause and play never toggle the wrong way', () => {
+    const paused = update(playing, Message.AudioPaused()).model
+    story(
+      update,
+      given(paused),
+      message(Message.RemoteRequestedPause()),
+      Command.expectNone(),
+      model(still => {
+        expect(still.playback._tag).toBe('Paused')
+      }),
+    )
+    const started = update(playing, Message.AudioStartedPlaying()).model
+    story(
+      update,
+      given(started),
+      message(Message.RemoteRequestedPlay()),
+      Command.expectNone(),
+      model(still => {
+        expect(still.playback._tag).toBe('Playing')
+      }),
+    )
+  })
+
+  test('the lock screen can seek', () => {
+    story(
+      update,
+      given(playing),
+      message(Message.RemoteRequestedSeek({ positionMs: 30_000 })),
+      Command.expectExact(Seek({ positionMs: 30_000 })),
+      model(seeking => {
+        expect(seeking.scrub).toEqual(Scrub.Seeking({ positionMs: 30_000 }))
+      }),
+      Command.resolve(Seek, Message.CompletedSeek()),
+    )
+  })
+
+  test('the lock screen’s next is offered only when there is a next song', () => {
+    const second: Track = {
+      ...recordedTrack,
+      src: 'https://wrens.example/api/takes/take-8/audio',
+      songId: 'song-8',
+    }
+    const loadArgs = (index: number) =>
+      Array.from(
+        playQueue(initModel(), [recordedTrack, second], index).commands ?? [],
+        command => command.args,
+      )
+    expect(loadArgs(0)).toEqual([
+      { track: recordedTrack, hasPrevious: true, hasNext: true },
+    ])
+    expect(loadArgs(1)).toEqual([
+      { track: second, hasPrevious: true, hasNext: false },
+    ])
+    story(
+      update,
+      given(playQueue(initModel(), [recordedTrack, second], 1).model),
+      message(Message.RemoteRequestedNext()),
+      Command.expectNone(),
+    )
+  })
 })

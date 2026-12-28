@@ -32,6 +32,7 @@ export const Edit = defineTaggedUnion({
     title: Schema.String,
     artist: Schema.String,
     trackCount: Schema.Number,
+    seenTakes: Schema.Array(Schema.String),
   },
   Uncollect: { ref: TapeRef },
   PutMix: { mixId: Schema.String, code: Schema.String },
@@ -61,8 +62,14 @@ const changeOf = (edit: Edit, nowMs: number): Change =>
     Save: ({ origin, songId, title, artist }) =>
       set(saveKey(origin, songId), { title, artist, savedAt: nowMs }),
     Unsave: ({ origin, songId }) => clear(saveKey(origin, songId)),
-    Collect: ({ ref, title, artist, trackCount }) =>
-      set(tapeKey(ref), { title, artist, trackCount, collectedAt: nowMs }),
+    Collect: ({ ref, title, artist, trackCount, seenTakes }) =>
+      set(tapeKey(ref), {
+        title,
+        artist,
+        trackCount,
+        collectedAt: nowMs,
+        ...(Array.isReadonlyArrayNonEmpty(seenTakes) ? { seenTakes } : {}),
+      }),
     Uncollect: ({ ref }) => clear(tapeKey(ref)),
     PutMix: ({ mixId, code }) => set(mixKey(mixId), { code, updatedAt: nowMs }),
     DeleteMix: ({ mixId }) => clear(mixKey(mixId)),
