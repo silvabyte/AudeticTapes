@@ -260,6 +260,9 @@ const getJson = (url: string) =>
 
 // A site's card, from its manifest alone: what Explore reads for each site
 // on the webring, without pulling every neighbor's whole catalog.
+// A site's card for Explore: its manifest, or for a site older than Open
+// Doors v0.4 (no manifest) its catalog, read leniently like any other. A
+// site read from its catalog lists no neighbors, so the walk stops there.
 export const loadCard = (origin: string): Effect.Effect<SiteCard, string> =>
   isBlocked(origin)
     ? Effect.fail('Tapes doesn’t open this site.')
@@ -273,6 +276,12 @@ export const loadCard = (origin: string): Effect.Effect<SiteCard, string> =>
               ),
             onSome: Effect.succeed,
           }),
+        ),
+        Effect.catch(manifestError =>
+          readSite(origin, Option.none()).pipe(
+            Effect.map(cardOfSite),
+            Effect.mapError(() => manifestError),
+          ),
         ),
       )
 
@@ -296,20 +305,26 @@ const catalogUrl = (origin: string, maybeCard: Option.Option<SiteCard>) =>
 export const loadSite = (origin: string): Effect.Effect<Site, string> =>
   isBlocked(origin)
     ? Effect.fail('Tapes doesn’t open this site.')
-    : Effect.gen(function* () {
-        const maybeCard = yield* readManifest(origin)
-        const json = yield* getJson(catalogUrl(origin, maybeCard)).pipe(
-          Effect.mapError(
-            () =>
-              'This doesn’t look like an Audetic Takes site, or it is offline.',
-          ),
-        )
-        const catalog = yield* Effect.try({
-          try: () => decodeCatalog(withoutLenientFields(json)),
-          catch: () => 'This site’s catalog couldn’t be read.',
-        })
-        return toSite(origin, maybeCard, catalog, readCatalogEvolution(json))
-      })
+    : readManifest(origin).pipe(
+        Effect.flatMap(maybeCard => readSite(origin, maybeCard)),
+      )
+
+const readSite = (
+  origin: string,
+  maybeCard: Option.Option<SiteCard>,
+): Effect.Effect<Site, string> =>
+  Effect.gen(function* () {
+    const json = yield* getJson(catalogUrl(origin, maybeCard)).pipe(
+      Effect.mapError(
+        () => 'This doesn’t look like an Audetic Takes site, or it is offline.',
+      ),
+    )
+    const catalog = yield* Effect.try({
+      try: () => decodeCatalog(withoutLenientFields(json)),
+      catch: () => 'This site’s catalog couldn’t be read.',
+    })
+    return toSite(origin, maybeCard, catalog, readCatalogEvolution(json))
+  })
 
 export const cardOfSite = (site: Site): SiteCard => ({
   origin: site.origin,

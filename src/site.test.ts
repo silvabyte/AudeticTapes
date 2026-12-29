@@ -1,14 +1,15 @@
-import { Option } from 'effect'
-import { describe, expect, test } from 'vitest'
+import { Effect, Option } from 'effect'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { decodeCatalog } from '@audetic/open-doors'
 
+import catalogV03 from '../packages/open-doors/fixtures/catalog-v0.3.json' with { type: 'json' }
 import catalogV05 from '../packages/open-doors/fixtures/catalog-v0.5.json' with { type: 'json' }
 import catalogJson from '../packages/open-doors/fixtures/catalog.json' with { type: 'json' }
 import manifestV05 from '../packages/open-doors/fixtures/manifest-v0.5.json' with { type: 'json' }
 import manifestFixture from '../packages/open-doors/fixtures/manifest.json' with { type: 'json' }
 import { readCatalogEvolution } from './evolution'
-import { readCard, toSite, withoutLenientFields } from './site'
+import { loadCard, readCard, toSite, withoutLenientFields } from './site'
 
 const origin = 'https://wrens.example'
 const catalogFixture = decodeCatalog(catalogJson)
@@ -208,5 +209,35 @@ describe('names from a manifest', () => {
     expect(card.neighbors).toEqual([
       { origin: 'https://moth.example', name: 'moth.example' },
     ])
+  })
+})
+
+describe('Explore’s card for a neighbor', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  const serve = (routes: Record<string, unknown>) =>
+    vi.stubGlobal('fetch', (url: string) =>
+      Promise.resolve(
+        url in routes
+          ? new Response(JSON.stringify(routes[url]))
+          : new Response('', { status: 404 }),
+      ),
+    )
+
+  test('a site older than Open Doors v0.4 is read from its catalog', async () => {
+    serve({ [`${origin}/api/catalog`]: catalogV03 })
+    const card = await Effect.runPromise(loadCard(origin))
+    expect(card.origin).toBe(origin)
+    expect(card.name).toBe('The Wrens')
+    expect(card.neighbors).toEqual([])
+  })
+
+  test('a site with neither says why', async () => {
+    serve({})
+    await expect(Effect.runPromise(loadCard(origin))).rejects.toThrow(
+      'can’t be reached',
+    )
   })
 })
