@@ -232,7 +232,14 @@ export const makeWebOutput = (): AudioOutput => {
     },
     pause: () => {
       state.playWanted = false
-      audio.pause()
+      // NOTE: An element that isn't playing yet (a saved copy still on its
+      // way from IndexedDB) fires no pause event, so say it here or the
+      // player waits in Loading for good.
+      if (audio.paused) {
+        emit({ _tag: 'Paused' })
+      } else {
+        audio.pause()
+      }
     },
     seek: (positionMs: number) => {
       audio.currentTime = positionMs / 1000
