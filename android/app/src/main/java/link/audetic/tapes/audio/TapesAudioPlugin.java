@@ -44,6 +44,10 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
 
     private static final long TIME_EVERY_MS = 500;
 
+    // The code play() rejects with when the player has no song; native.ts
+    // matches it.
+    private static final String NOTHING_LOADED = "NOTHING_LOADED";
+
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService downloads = Executors.newSingleThreadExecutor();
     private final List<Runnable> whenConnected = new ArrayList<>();
@@ -199,6 +203,12 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
     @PluginMethod
     public void play(PluginCall call) {
         withController(call, current -> {
+            // The service lost its song (Android stopped it to free memory
+            // while paused). The app loads it again (see native.ts).
+            if (current.getMediaItemCount() == 0) {
+                call.reject("Nothing is loaded.", NOTHING_LOADED);
+                return;
+            }
             if (current.getPlaybackState() == Player.STATE_IDLE) {
                 current.prepare();
             }
@@ -319,6 +329,12 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
     private void connect() {
         if (connecting != null) {
             return;
+        }
+        // A controller whose service went away can't be used again.
+        if (controller != null) {
+            controller.removeListener(playerListener);
+            controller.release();
+            controller = null;
         }
         Context context = getContext();
         SessionToken token = new SessionToken(context, new ComponentName(context, PlaybackService.class));

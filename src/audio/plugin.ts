@@ -25,16 +25,22 @@ export interface NativeAudioEvent {
   readonly durationMs?: number
 }
 
+export interface LoadOptions {
+  readonly src: string
+  readonly title: string
+  readonly artist: string
+  readonly album: string
+  readonly durationMs: number
+  readonly hasPrevious: boolean
+  readonly hasNext: boolean
+}
+
+// play() rejects with this code when the player has no song: Android
+// stopped its service to free memory while the song was paused.
+export const NOTHING_LOADED = 'NOTHING_LOADED'
+
 export interface TapesAudioPlugin {
-  load(options: {
-    src: string
-    title: string
-    artist: string
-    album: string
-    durationMs: number
-    hasPrevious: boolean
-    hasNext: boolean
-  }): Promise<void>
+  load(options: LoadOptions): Promise<void>
   play(): Promise<void>
   pause(): Promise<void>
   seek(options: { positionMs: number }): Promise<void>

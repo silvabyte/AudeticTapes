@@ -7,7 +7,12 @@ import { Option } from 'effect'
 import { type PluginListenerHandle } from '@capacitor/core'
 
 import { type AudioEvent, type AudioOutput } from './output'
-import { type NativeAudioEvent, TapesAudio } from './plugin'
+import {
+  type LoadOptions,
+  NOTHING_LOADED,
+  type NativeAudioEvent,
+  TapesAudio,
+} from './plugin'
 
 const fromNative: {
   readonly [Type in NativeAudioEvent['type']]: (
@@ -46,43 +51,81 @@ const toAudioEvent = (event: NativeAudioEvent): Option.Option<AudioEvent> =>
 
 const ignore = (): void => undefined
 
-export const makeNativeOutput = (): AudioOutput => ({
-  kind: 'Native',
-  load: (src, nowPlaying, transport) =>
-    TapesAudio.load({
-      src,
-      title: nowPlaying.title,
-      artist: nowPlaying.artist,
-      album: nowPlaying.album,
-      durationMs: nowPlaying.knownDurationMs,
-      hasPrevious: transport.hasPrevious,
-      hasNext: transport.hasNext,
-    }),
-  resume: () => TapesAudio.play(),
-  pause: () => {
-    TapesAudio.pause().catch(ignore)
-  },
-  seek: positionMs => {
-    TapesAudio.seek({ positionMs }).catch(ignore)
-  },
-  stop: () => {
-    TapesAudio.stop().catch(ignore)
-  },
-  listen: emit => {
-    const handle = { current: Option.none<PluginListenerHandle>() }
-    const isActive = { current: true }
-    TapesAudio.addListener('audio', event =>
-      Option.map(toAudioEvent(event), emit),
-    ).then(added => {
-      if (isActive.current) {
-        handle.current = Option.some(added)
-      } else {
-        void added.remove()
+const isNothingLoaded = (error: unknown): boolean =>
+  typeof error === 'object' &&
+  error !== null &&
+  'code' in error &&
+  error.code === NOTHING_LOADED
+
+export const makeNativeOutput = (): AudioOutput => {
+  // NOTE: The song last loaded and how far it got, so ▶ can load it again
+  // where it was if Android stopped the player's service while it was
+  // paused. The player's update logic never needs to know.
+  const last = {
+    maybeLoad: Option.none<LoadOptions>(),
+    positionMs: 0,
+  }
+
+  const reload = (error: unknown): Promise<void> =>
+    Option.match(last.maybeLoad, {
+      onNone: () => Promise.reject(error),
+      onSome: options => {
+        const { positionMs } = last
+        return TapesAudio.load(options).then(() =>
+          positionMs > 0 ? TapesAudio.seek({ positionMs }) : undefined,
+        )
+      },
+    })
+
+  return {
+    kind: 'Native',
+    load: (src, nowPlaying, transport) => {
+      const options: LoadOptions = {
+        src,
+        title: nowPlaying.title,
+        artist: nowPlaying.artist,
+        album: nowPlaying.album,
+        durationMs: nowPlaying.knownDurationMs,
+        hasPrevious: transport.hasPrevious,
+        hasNext: transport.hasNext,
       }
-    }, ignore)
-    return () => {
-      isActive.current = false
-      Option.map(handle.current, added => added.remove())
-    }
-  },
-})
+      last.maybeLoad = Option.some(options)
+      last.positionMs = 0
+      return TapesAudio.load(options)
+    },
+    resume: () =>
+      TapesAudio.play().catch((error: unknown) =>
+        isNothingLoaded(error) ? reload(error) : Promise.reject(error),
+      ),
+    pause: () => {
+      TapesAudio.pause().catch(ignore)
+    },
+    seek: positionMs => {
+      TapesAudio.seek({ positionMs }).catch(ignore)
+    },
+    stop: () => {
+      last.maybeLoad = Option.none()
+      TapesAudio.stop().catch(ignore)
+    },
+    listen: emit => {
+      const handle = { current: Option.none<PluginListenerHandle>() }
+      const isActive = { current: true }
+      TapesAudio.addListener('audio', event => {
+        if (event.type === 'time' && event.positionMs !== undefined) {
+          last.positionMs = event.positionMs
+        }
+        Option.map(toAudioEvent(event), emit)
+      }).then(added => {
+        if (isActive.current) {
+          handle.current = Option.some(added)
+        } else {
+          void added.remove()
+        }
+      }, ignore)
+      return () => {
+        isActive.current = false
+        Option.map(handle.current, added => added.remove())
+      }
+    },
+  }
+}
