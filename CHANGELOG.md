@@ -22,6 +22,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- After one visit in a browser, Tapes opens with no connection. It used to need a second visit.
+- Pausing or skipping a song while it's still loading no longer says it couldn't be played, and ⏮ no longer freezes the seek bar.
+- Shelf changes and saved songs keep working when a phone drops the app's storage in the background, instead of failing until you restart it.
 - Mix, collect and Locker links open in the app when it's installed, including the link that launched it.
 - An artist's page counts "1 album" and "1 single" instead of "1 albums", and screen readers no longer hear "by Mixed by" on a mix's spine.
 

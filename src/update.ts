@@ -1073,12 +1073,17 @@ export const update = (model: Model, message: Message) =>
         : { model: loaded }
     },
 
-    FailedLoadSite: ({ origin, reason }) => ({
-      model: modifyFields(model, {
+    // NOTE: Explore reads the card of a site whose catalog failed, so the walk
+    // goes on from here too.
+    FailedLoadSite: ({ origin, reason }) => {
+      const failed = modifyFields(model, {
         sites: sites =>
           Record.set(sites, origin, SiteData.Failure({ error: reason })),
-      }),
-    }),
+      })
+      return failed.page._tag === 'Explore'
+        ? continueWalk(failed)
+        : { model: failed }
+    },
 
     ClickedRetrySite: ({ origin }) => refreshSites(model, [origin]),
 

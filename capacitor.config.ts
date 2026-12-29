@@ -1,9 +1,9 @@
 import type { CapacitorConfig } from '@capacitor/cli'
 
 // The native shells (Android and iOS) around the same Foldkit app the web
-// serves. Audio plays through the WebView's <audio> with Media Session for
-// the lock screen: the Phase 0 spike found that this keeps playing in the
-// background and while locked, so there is no native audio code.
+// serves. On iOS audio plays through the WebView's <audio> with Media Session
+// for the lock screen: the Phase 0 spike found that this keeps playing in the
+// background and while locked. Android plays natively (src/audio/native.ts).
 //
 // NOTE: The WebView keeps the default `localhost` hostname. Setting it to
 // tapes.audetic.link would make the shell answer that host's requests from

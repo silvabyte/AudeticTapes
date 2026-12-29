@@ -69,9 +69,11 @@ const evolutionChip = (site: Site, track: SiteTrack, h: H): Html =>
       h.Href(tapeHref(evolutionTape(site, track).ref)),
       h.Class('chip shrink-0 text-signal hover:bg-signal/10'),
       h.Title(
-        `${track.evolution.length} takes of ${track.title}, as the artist shared them`,
+        `${plural(track.evolution.length, 'take', 'takes')} of ${track.title}, as the artist shared them`,
       ),
-      h.AriaLabel(`Evolution: ${track.evolution.length} takes`),
+      h.AriaLabel(
+        `Evolution: ${plural(track.evolution.length, 'take', 'takes')}`,
+      ),
     ],
     [`EVO ${track.evolution.length}`],
   )
@@ -250,7 +252,7 @@ const linkedSongCard = (
             ? collectButton(
                 model,
                 evolutionTape(site, track),
-                `+ Evolution · ${track.evolution.length} takes`,
+                `+ Evolution · ${plural(track.evolution.length, 'take', 'takes')}`,
                 h,
               )
             : h.empty,

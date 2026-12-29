@@ -1,4 +1,4 @@
-import { Option, Redacted } from 'effect'
+import { Option, Record, Redacted } from 'effect'
 import { Command, given, message, model, story } from 'foldkit/story'
 import { modifyFields } from 'foldkit/struct'
 import { fromString } from 'foldkit/url'
@@ -9,9 +9,10 @@ import { Message } from './message'
 import { LockerFlow, LockerStatus, SyncState } from './model'
 import { encodeBytes } from './shared/base64url'
 import { pairingFragment } from './shared/lockerCrypto'
-import { booted, initAt, opsOf, wrens } from './test/fixtures'
+import { booted, initAt, moth, opsOf, site, wrens } from './test/fixtures'
 import {
   JoinWithSecret,
+  LoadCard,
   NavigateInternal,
   RecordEdits,
   Redirect,
@@ -293,6 +294,38 @@ describe('locker', () => {
         expect(done.locker._tag === 'Linked' && done.locker.sync).toEqual(
           SyncState.Idle(),
         )
+      }),
+    )
+  })
+})
+
+describe('Explore', () => {
+  test('a friend whose catalog fails to load is asked for its card', () => {
+    // Moth is on the shelf (a saved song), so its catalog is being read; and
+    // it's a friend of someone followed, so Explore waits on that.
+    const ops = opsOf([
+      Edit.Follow({ origin: wrens, name: 'Wrens' }),
+      Edit.Save({ origin: moth, songId: 's', title: 'S', artist: 'Moth' }),
+    ])
+    story(
+      update,
+      given(
+        booted('https://tapes.audetic.link/explore', ops, [
+          site(wrens, 'Wrens', [{ origin: moth, name: 'Moth' }]),
+        ]),
+      ),
+      message(
+        Message.FailedLoadSite({ origin: moth, reason: 'unreadable catalog' }),
+      ),
+      Command.expectExact(LoadCard({ origin: moth })),
+      Command.resolve(
+        LoadCard,
+        Message.FailedLoadCard({ origin: moth, reason: 'down' }),
+      ),
+      model(settled => {
+        expect(
+          Option.map(Record.get(settled.cards, moth), card => card._tag),
+        ).toEqual(Option.some('Failure'))
       }),
     )
   })
