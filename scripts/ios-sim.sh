@@ -4,7 +4,8 @@
 #
 #   scripts/ios-sim.sh                      # newest iPhone simulator
 #   SIMULATOR="iPhone 17" scripts/ios-sim.sh
-#   OPEN_URL="audetic-tapes://explore" scripts/ios-sim.sh
+#   OPEN_URL="audetic-tapes://explore" scripts/ios-sim.sh  # iOS asks "Open in
+#                                                         # Audetic Tapes?" first
 #   SCREENSHOT=out.png scripts/ios-sim.sh   # what CI uploads
 set -euo pipefail
 
@@ -14,14 +15,17 @@ bun install --frozen-lockfile
 bun run build
 bunx cap sync ios
 
+# The newest runtime's highest-numbered iPhone ("iPhone 17" over "iPhone SE").
 device_name="${SIMULATOR:-$(xcrun simctl list devices available -j |
   bun -e 'const j = await Bun.stdin.json();
+    const rank = (name) => Number(name.match(/^iPhone (\d+)/)?.[1] ?? 0);
     const names = Object.entries(j.devices)
       .filter(([runtime]) => runtime.includes("iOS"))
       .sort(([a], [b]) => a.localeCompare(b, undefined, { numeric: true }))
       .flatMap(([, ds]) => ds.map((d) => d.name))
       .filter((n) => n.startsWith("iPhone"));
-    console.log(names.at(-1) ?? "")')}"
+    const best = names.reduce((top, n) => (rank(n) >= rank(top) ? n : top), names[0] ?? "");
+    console.log(best)')}"
 if [ -z "$device_name" ]; then
   echo "No iPhone simulator found. Install one in Xcode > Settings > Components." >&2
   exit 1

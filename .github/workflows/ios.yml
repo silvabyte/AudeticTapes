@@ -23,11 +23,9 @@ jobs:
           node-version: 24
 
       # Builds unsigned, boots an iPhone simulator, installs and launches
-      # the app, then opens Explore through the app's own scheme and takes
-      # a screenshot. Same script Mat runs on the Mac.
+      # the app and takes a screenshot. Same script Mat runs on the Mac.
       - name: Build and run in the Simulator
         env:
-          OPEN_URL: audetic-tapes://explore
           SCREENSHOT: ${{ runner.temp }}/tapes-simulator.png
         run: scripts/ios-sim.sh
 

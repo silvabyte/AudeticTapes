@@ -40,7 +40,7 @@ const navLink = (
     [
       h.Href(href),
       h.Class(
-        `label relative flex shrink-0 items-center gap-1 rounded-md px-2 py-1.5 transition-colors hover:text-ink sm:px-2.5 ${
+        `label relative flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1.5 tracking-[0.08em] transition-colors hover:text-ink min-[400px]:px-2 min-[400px]:tracking-[0.12em] sm:px-2.5 ${
           isActive ? 'bg-ink text-deck-ink hover:text-deck-ink' : ''
         }`,
       ),
@@ -85,14 +85,16 @@ const navView = (model: Model, h: H): Html => {
         [
           h.AriaLabel('Main'),
           h.Class(
-            'mx-auto flex max-w-5xl items-center gap-1 overflow-x-auto px-3 py-2.5 sm:gap-2 sm:px-4',
+            'mx-auto flex max-w-5xl items-center gap-0.5 overflow-x-auto px-3 py-2.5 min-[400px]:gap-1 sm:gap-2 sm:px-4',
           ),
         ],
         [
           h.a(
             [
               h.Href(shelfRouter()),
-              h.Class('marker mr-auto shrink-0 pr-2 text-xl text-ink'),
+              h.Class(
+                'marker mr-auto shrink-0 pr-1 text-lg text-ink min-[400px]:pr-2 min-[400px]:text-xl',
+              ),
               h.AriaLabel('Audetic Tapes, your shelf'),
             ],
             ['Tapes'],
