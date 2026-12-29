@@ -15,7 +15,7 @@ Audetic Tapes is the fan app of the Audetic suite: one deployment (`tapes.audeti
 ### Vocabulary
 
 - **Shelf**: everything a fan keeps: Following (artists, by site origin), Library (saved songs), Tapes (collected), Mixes (made or received). Stored as an op log on the device (`src/shared/shelf.ts`).
-- **Op**: one change to one shelf key (`follow <origin>`, `save <origin> <songId>`, `tape <ref>`, `mix <id>`, `pref <name>`), stamped with a hybrid logical clock (`src/shared/hlc.ts`). Merging keeps the newest op per key; ties break by device id.
+- **Op**: one change to one shelf key (`follow <origin>`, `save <origin> <songId>`, `tape <ref>`, `seen <ref>` (an Evolution tape's takes marked seen), `mix <id>`, `pref <name>`), stamped with a hybrid logical clock (`src/shared/hlc.ts`). Merging keeps the newest op per key; ties break by device id.
 - **Tape**: a collected album, single, Evolution tape (TK 01 → TK n, Takes v0.5) or mix, named by a **tape ref** (`src/shared/tapeRef.ts`). Shown as a cassette with a **J-card** (artist, title, track list, shell colour).
 - **Mix**: a fan's playlist across sites, encoded as an M1 **mix code** carried in the URL fragment (`/m#<code>`, `src/shared/mix.ts`). It names songs, never takes.
 - **Locker**: E2E-encrypted sync. One random secret per Locker; lockerId, write token and encryption key derive from it (`src/shared/lockerCrypto.ts`).

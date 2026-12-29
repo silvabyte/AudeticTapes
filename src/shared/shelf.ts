@@ -59,6 +59,10 @@ export const saveKey = (origin: string, songId: string): string =>
 export const tapeKey = (ref: TapeRef): string => `tape ${ref}`
 export const mixKey = (mixId: string): string => `mix ${mixId}`
 export const prefKey = (name: string): string => `pref ${name}`
+// An Evolution tape's takes the fan has seen since collecting it. Its own
+// key, not the tape's, so marking the Inbox read on one device can't bring
+// back a tape removed on another.
+export const seenKey = (ref: TapeRef): string => `seen ${ref}`
 
 // VALUES: JSON, so a newer app can add fields an older one ignores.
 
@@ -87,6 +91,11 @@ export const TapeValue = Schema.Struct({
   seenTakes: Schema.optionalKey(Schema.Array(Schema.String)),
 })
 export type TapeValue = typeof TapeValue.Type
+
+export const SeenValue = Schema.Struct({
+  takes: Schema.Array(Schema.String),
+})
+export type SeenValue = typeof SeenValue.Type
 
 export const MixValue = Schema.Struct({
   // The mix code (see ./mix.ts): the whole mix, ready to share.
@@ -147,6 +156,7 @@ const decodeFollow = Schema.decodeUnknownOption(
 const decodeSave = Schema.decodeUnknownOption(Schema.fromJsonString(SaveValue))
 const decodeTape = Schema.decodeUnknownOption(Schema.fromJsonString(TapeValue))
 const decodeMix = Schema.decodeUnknownOption(Schema.fromJsonString(MixValue))
+const decodeSeen = Schema.decodeUnknownOption(Schema.fromJsonString(SeenValue))
 const decodeTapeRef = Schema.decodeUnknownOption(TapeRef)
 
 const splitKey = (key: string): readonly [string, string] => {
@@ -170,6 +180,14 @@ export const shelfOf = (ops: ReadonlyArray<Op>): Shelf => {
         ? Option.some([rest, value] as const)
         : Option.none()
     })
+
+  // Seen takes only grow, so a tape's are those it was collected with plus
+  // any marked seen later.
+  const seen = new Map(
+    somes(parsed('seen'), ([ref, value]) =>
+      Option.map(decodeSeen(value), ({ takes }) => [ref, takes] as const),
+    ),
+  )
 
   return {
     following: Array.sort(
@@ -198,8 +216,11 @@ export const shelfOf = (ops: ReadonlyArray<Op>): Shelf => {
             artist: tape.artist,
             trackCount: tape.trackCount,
             collectedAt: tape.collectedAt,
-            seenTakes: tape.seenTakes ?? [],
-            tracksTakes: tape.seenTakes !== undefined,
+            seenTakes: Array.dedupe([
+              ...(tape.seenTakes ?? []),
+              ...(seen.get(ref) ?? []),
+            ]),
+            tracksTakes: tape.seenTakes !== undefined || seen.has(ref),
           })),
         ),
       ),

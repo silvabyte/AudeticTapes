@@ -6,7 +6,6 @@ import { defineTaggedUnion } from 'foldkit/schema'
 import { type DeviceState } from './shared/device'
 import * as Hlc from './shared/hlc'
 import {
-  Collected,
   type Op,
   followKey,
   latestStamp,
@@ -14,6 +13,7 @@ import {
   mixKey,
   prefKey,
   saveKey,
+  seenKey,
   tapeKey,
 } from './shared/shelf'
 import { TapeRef, parseRef } from './shared/tapeRef'
@@ -39,8 +39,8 @@ export const Edit = defineTaggedUnion({
     seenTakes: Schema.Array(Schema.String),
   },
   Uncollect: { ref: TapeRef },
-  // Rewrites a collected Evolution tape's seen takes, keeping the rest.
-  SeeTakes: { tape: Collected, seenTakes: Schema.Array(Schema.String) },
+  // Records the takes of a collected Evolution tape the fan has now seen.
+  SeeTakes: { ref: TapeRef, seenTakes: Schema.Array(Schema.String) },
   PutMix: { mixId: Schema.String, code: Schema.String },
   DeleteMix: { mixId: Schema.String },
   SetPref: { name: Schema.String, value: Schema.String },
@@ -81,14 +81,7 @@ const changeOf = (edit: Edit, nowMs: number): Change =>
           ? { seenTakes }
           : {}),
       }),
-    SeeTakes: ({ tape, seenTakes }) =>
-      set(tapeKey(tape.ref), {
-        title: tape.title,
-        artist: tape.artist,
-        trackCount: tape.trackCount,
-        collectedAt: tape.collectedAt,
-        seenTakes,
-      }),
+    SeeTakes: ({ ref, seenTakes }) => set(seenKey(ref), { takes: seenTakes }),
     Uncollect: ({ ref }) => clear(tapeKey(ref)),
     PutMix: ({ mixId, code }) => set(mixKey(mixId), { code, updatedAt: nowMs }),
     DeleteMix: ({ mixId }) => clear(mixKey(mixId)),

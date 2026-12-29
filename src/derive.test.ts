@@ -342,12 +342,56 @@ describe('evolution in the inbox', () => {
     const after = shelfOf([
       ...ops,
       ...opsOf(
-        marked.map(seen => Edit.SeeTakes(seen)),
+        marked.map(({ tape, seenTakes }) =>
+          Edit.SeeTakes({ ref: tape.ref, seenTakes }),
+        ),
         NOW + DAY,
       ),
     ])
     expect(unreadCount(after, sites)).toBe(0)
     expect(after.tapes[0]?.collectedAt).toBe(NOW)
+  })
+
+  test('marking takes seen on one device can’t bring back a tape removed on another', () => {
+    const ref = toRef(Tape.Evolution({ origin: wrens, songId: 'evo' }))
+    const collected = opsOf(
+      [
+        Edit.Collect({
+          ref,
+          title: 'Evo',
+          artist: 'Wrens',
+          trackCount: 1,
+          seenTakes: ['take-1'],
+        }),
+      ],
+      NOW,
+    )
+    // Phone A removes the tape; phone B, not synced yet, marks takes seen
+    // later.
+    const removedOnA = opsOf([Edit.Uncollect({ ref })], NOW + DAY)
+    const seenOnB = opsOf(
+      [Edit.SeeTakes({ ref, seenTakes: ['take-1', 'take-4'] })],
+      NOW + 2 * DAY,
+    )
+    expect(shelfOf([...collected, ...removedOnA, ...seenOnB]).tapes).toEqual([])
+
+    // Collected again later: the takes seen before still count as seen.
+    const again = opsOf(
+      [
+        Edit.Collect({
+          ref,
+          title: 'Evo',
+          artist: 'Wrens',
+          trackCount: 1,
+          seenTakes: ['take-1'],
+        }),
+      ],
+      NOW + 3 * DAY,
+    )
+    expect(
+      shelfOf([...collected, ...removedOnA, ...seenOnB, ...again]).tapes[0]
+        ?.seenTakes,
+    ).toEqual(['take-1', 'take-4'])
   })
 
   test('an Evolution tape plays every shared take, TK 01 first', () => {

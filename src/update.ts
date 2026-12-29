@@ -1333,7 +1333,7 @@ export const update = (model: Model, message: Message) =>
         Edit.MarkPrefNow({ name: 'inbox.readAt' }),
         ...Array.map(
           takesToMarkSeen(shelfOfModel(model), model.sites),
-          ({ tape, seenTakes }) => Edit.SeeTakes({ tape, seenTakes }),
+          ({ tape, seenTakes }) => Edit.SeeTakes({ ref: tape.ref, seenTakes }),
         ),
       ]),
 
