@@ -148,6 +148,9 @@ export const Model = Schema.Struct({
   sites: Schema.Record(Schema.String, SiteData.schema),
   cards: Schema.Record(Schema.String, CardData.schema),
   downloads: Schema.Record(Schema.String, Download),
+  // Songs being deleted from the device, by the tape removed. A save that
+  // needs one of them waits until it's gone.
+  removals: Schema.Record(Schema.String, Schema.Array(Schema.String)),
   player: Player.Model,
   maybeNotice: Schema.Option(Schema.String),
   // The fragment of the URL the app opened on (a mix or a pairing link),

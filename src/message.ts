@@ -16,6 +16,7 @@ export const SavedTape = Schema.Struct({
   tracks: Schema.Array(Player.Track),
   bytes: Schema.Number,
   savedAt: Schema.Number,
+  isComplete: Schema.Boolean,
 })
 export type SavedTape = typeof SavedTape.Type
 
@@ -88,6 +89,7 @@ export const Message = defineMessageUnion({
   ClickedRemoveOffline: { ref: Schema.String },
   CompletedRemoveOffline: { ref: Schema.String },
   CompletedRemoveAudio: {},
+  CompletedNoteSaving: {},
   CompletedRequestPersistence: { isPersisted: Schema.Boolean },
 
   ClickedFollow: { origin: Schema.String, name: Schema.String },

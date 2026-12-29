@@ -21,6 +21,7 @@ import {
   exploreOrigins,
   mixOrigins,
   shelfOrigins,
+  takesToMarkSeen,
 } from './derive'
 import {
   type DeviceStoreService,
@@ -199,7 +200,15 @@ export const RecordDownload = Command.define('RecordDownload', {
       const savedAt = yield* Clock.currentTimeMillis
       yield* Effect.tryPromise({
         try: () =>
-          OfflineStore.putTape({ ref, title, artist, tracks, bytes, savedAt }),
+          OfflineStore.putTape({
+            ref,
+            title,
+            artist,
+            tracks,
+            bytes,
+            savedAt,
+            isComplete: true,
+          }),
         catch: describeFailure,
       })
       return savedAt
@@ -209,6 +218,34 @@ export const RecordDownload = Command.define('RecordDownload', {
         Effect.succeed(Message.FailedRecordDownload({ ref, reason })),
       ),
     ),
+})
+
+// Records a tape before its songs are saved, so a save the app is closed in
+// the middle of is still listed (as unfinished) next time.
+export const NoteSaving = Command.define('NoteSaving', {
+  args: {
+    ref: Schema.String,
+    title: Schema.String,
+    artist: Schema.String,
+    tracks: Schema.Array(Track),
+  },
+  messages: [Message.CompletedNoteSaving],
+  execute: ({ ref, title, artist, tracks }) =>
+    Effect.gen(function* () {
+      const savedAt = yield* Clock.currentTimeMillis
+      yield* Effect.tryPromise(() =>
+        OfflineStore.putTape({
+          ref,
+          title,
+          artist,
+          tracks,
+          bytes: 0,
+          savedAt,
+          isComplete: false,
+        }),
+      ).pipe(Effect.ignore)
+      return Message.CompletedNoteSaving()
+    }),
 })
 
 const removeAudio = (srcs: ReadonlyArray<string>) =>
@@ -710,6 +747,7 @@ export const init: Runtime.RoutingApplicationInit<Model, Message> = (
     sites: {},
     cards: {},
     downloads: {},
+    removals: {},
     player: Player.initModel(),
     maybeNotice: Option.none(),
     bootFragment: Redacted.make(fragmentOf(url)),
@@ -885,6 +923,17 @@ const isAudioInUse = (model: Model, src: string): boolean =>
     src,
   )
 
+// Whether a removal still running would delete what this save needs.
+const isBeingRemoved = (
+  model: Model,
+  ref: string,
+  tracks: ReadonlyArray<Track>,
+): boolean =>
+  Record.has(model.removals, ref) ||
+  Array.some(Record.values(model.removals), srcs =>
+    Array.some(tracks, track => Array.contains(srcs, track.src)),
+  )
+
 // Saves the next track of a tape, one at a time, or records the tape once
 // every track is on the device.
 const continueSaving = (
@@ -1057,7 +1106,20 @@ export const update = (model: Model, message: Message) =>
           Array.reduce(tapes, downloads, (acc, tape) =>
             Record.has(acc, tape.ref)
               ? acc
-              : Record.set(acc, tape.ref, savedDownload(tape)),
+              : Record.set(
+                  acc,
+                  tape.ref,
+                  tape.isComplete
+                    ? savedDownload(tape)
+                    : Download.Failed({
+                        title: tape.title,
+                        artist: tape.artist,
+                        tracks: tape.tracks,
+                        done: 0,
+                        bytes: 0,
+                        reason: 'Saving stopped before it finished.',
+                      }),
+                ),
           ),
       }),
     }),
@@ -1075,17 +1137,31 @@ export const update = (model: Model, message: Message) =>
             download => download._tag === 'Saving',
           )
             ? { model }
-            : {
-                model: withDownload(
-                  model,
-                  ref,
-                  Download.Saving({ title, artist, tracks, done: 0, bytes: 0 }),
-                ),
-                commands: [
-                  SaveTrack({ ref, src: first.src }),
-                  RequestPersistence(),
-                ],
-              },
+            : isBeingRemoved(model, ref, tracks)
+              ? {
+                  model: withNotice(
+                    model,
+                    'Still removing the last copy. Try again in a moment.',
+                  ),
+                }
+              : {
+                  model: withDownload(
+                    model,
+                    ref,
+                    Download.Saving({
+                      title,
+                      artist,
+                      tracks,
+                      done: 0,
+                      bytes: 0,
+                    }),
+                  ),
+                  commands: [
+                    NoteSaving({ ref, title, artist, tracks }),
+                    SaveTrack({ ref, src: first.src }),
+                    RequestPersistence(),
+                  ],
+                },
       }),
 
     SucceededSaveTrack: ({ ref, src, bytes }) =>
@@ -1186,7 +1262,8 @@ export const update = (model: Model, message: Message) =>
       Option.match(Record.get(model.downloads, ref), {
         onNone: () => ({ model }),
         onSome: download =>
-          download._tag === 'Failed'
+          download._tag === 'Failed' &&
+          !isBeingRemoved(model, ref, download.tracks)
             ? continueSaving(
                 model,
                 ref,
@@ -1208,23 +1285,26 @@ export const update = (model: Model, message: Message) =>
           const removed = modifyFields(model, {
             downloads: downloads => Record.remove(downloads, ref),
           })
+          const srcs = Array.filter(
+            Array.dedupe(Array.map(download.tracks, track => track.src)),
+            src => !isAudioInUse(removed, src),
+          )
           return {
-            model: removed,
-            commands: [
-              RemoveDownload({
-                ref,
-                srcs: Array.filter(
-                  Array.dedupe(Array.map(download.tracks, track => track.src)),
-                  src => !isAudioInUse(removed, src),
-                ),
-              }),
-            ],
+            model: modifyFields(removed, {
+              removals: removals => Record.set(removals, ref, srcs),
+            }),
+            commands: [RemoveDownload({ ref, srcs })],
           }
         },
       }),
 
-    CompletedRemoveOffline: () => ({ model }),
+    CompletedRemoveOffline: ({ ref }) => ({
+      model: modifyFields(model, {
+        removals: removals => Record.remove(removals, ref),
+      }),
+    }),
     CompletedRemoveAudio: () => ({ model }),
+    CompletedNoteSaving: () => ({ model }),
     CompletedRequestPersistence: () => ({ model }),
 
     ClickedFollow: ({ origin, name }) =>
@@ -1240,7 +1320,13 @@ export const update = (model: Model, message: Message) =>
       ]),
     ClickedUncollectTape: ({ ref }) => record(model, [Edit.Uncollect({ ref })]),
     ClickedMarkInboxRead: () =>
-      record(model, [Edit.MarkPrefNow({ name: 'inbox.readAt' })]),
+      record(model, [
+        Edit.MarkPrefNow({ name: 'inbox.readAt' }),
+        ...Array.map(
+          takesToMarkSeen(shelfOfModel(model), model.sites),
+          ({ tape, seenTakes }) => Edit.SeeTakes({ tape, seenTakes }),
+        ),
+      ]),
 
     SucceededRecordEdits: ({ ops, pendingCount }) =>
       startSync(withOps(model, ops, pendingCount)),

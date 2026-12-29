@@ -118,10 +118,13 @@ final class QueueForwardingPlayer extends ForwardingPlayer {
         }
     }
 
+    // With no app to ask (its WebView is gone), Previous restarts the song.
     private void notifyPrevious() {
         RemoteListener listener = remoteListener;
         if (listener != null) {
             listener.onRemotePrevious();
+        } else {
+            seekTo(0);
         }
     }
 }

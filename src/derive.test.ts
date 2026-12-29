@@ -7,6 +7,7 @@ import {
   exploreCardOrigins,
   exploreSites,
   inboxItems,
+  takesToMarkSeen,
   unreadCount,
 } from './derive'
 import { Edit } from './edits'
@@ -204,6 +205,17 @@ describe('explore, from manifests alone', () => {
     ])
   })
 
+  test('a neighbor whose catalog failed still gets its card read', () => {
+    const withFailure = {
+      ...sites,
+      [moth]: SiteData.Failure({ error: 'catalog broke' }),
+    }
+    expect(exploreCardOrigins(shelf, withFailure, {})).toEqual([moth])
+    expect(
+      exploreCardOrigins(shelf, { ...sites, [moth]: SiteData.Loading() }, {}),
+    ).toEqual([])
+  })
+
   test('never lists more than the cap', () => {
     const neighbors = Array.from({ length: 60 }, (_, index) => ({
       origin: `https://n${index}.example`,
@@ -261,23 +273,75 @@ describe('evolution in the inbox', () => {
     ).toEqual([{ title: 'TK 04 added to Song undertow', isUnread: true }])
   })
 
+  const collect = (seenTakes: ReadonlyArray<string>) =>
+    Edit.Collect({
+      ref,
+      title: 'Song undertow',
+      artist: 'Wrens',
+      trackCount: 1,
+      seenTakes,
+    })
+  const newTakes = (ops: ReturnType<typeof opsOf>) =>
+    inboxItems(shelfOf(ops), sitesOf(wrensSite))
+      .filter(item => item.kind === 'NewTake')
+      .map(item => item.title)
+
   test('a tape collected before the app remembered takes shows none', () => {
-    const shelf = shelfOf(
-      opsOf([
-        Edit.Collect({
-          ref,
+    const ops = opsOf([collect([])]).map(op => ({
+      ...op,
+      value: Option.some(
+        JSON.stringify({
           title: 'Song undertow',
           artist: 'Wrens',
           trackCount: 1,
-          seenTakes: [],
+          collectedAt: NOW,
         }),
-      ]),
-    )
-    expect(
-      inboxItems(shelf, sitesOf(wrensSite)).filter(
-        item => item.kind === 'NewTake',
       ),
-    ).toEqual([])
+    }))
+    expect(newTakes(ops)).toEqual([])
+  })
+
+  test('a tape collected before any takes were shared tells you of every one', () => {
+    expect(newTakes(opsOf([collect([])]))).toEqual([
+      'TK 04 added to Song undertow',
+      'TK 01 added to Song undertow',
+    ])
+  })
+
+  test('a new take stays unread until you mark the Inbox read, however old', () => {
+    const ops = opsOf([
+      collect(['take-1']),
+      Edit.MarkPrefNow({ name: 'inbox.readAt' }),
+    ])
+    const sites = sitesOf({
+      ...wrensSite,
+      singles: [
+        {
+          ...evolutionTrack,
+          evolution: evolutionTrack.evolution.map(take => ({
+            ...take,
+            maybeSharedAt: Option.none(),
+          })),
+        },
+      ],
+    })
+    const shelf = shelfOf(ops)
+    expect(unreadCount(shelf, sites)).toBe(1)
+    expect(inboxItems(shelf, sites)[0]?.kind).toBe('NewTake')
+
+    const marked = takesToMarkSeen(shelf, sites)
+    expect(marked.map(({ seenTakes }) => seenTakes)).toEqual([
+      ['take-1', 'take-4'],
+    ])
+    const after = shelfOf([
+      ...ops,
+      ...opsOf(
+        marked.map(seen => Edit.SeeTakes(seen)),
+        NOW + DAY,
+      ),
+    ])
+    expect(unreadCount(after, sites)).toBe(0)
+    expect(after.tapes[0]?.collectedAt).toBe(NOW)
   })
 
   test('an Evolution tape plays every shared take, TK 01 first', () => {

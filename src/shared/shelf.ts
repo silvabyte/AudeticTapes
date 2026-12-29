@@ -120,6 +120,9 @@ export const Collected = Schema.Struct({
   trackCount: Schema.Number,
   collectedAt: Schema.Number,
   seenTakes: Schema.Array(Schema.String),
+  // Whether the app that collected it remembered the takes it saw (even
+  // none). Tapes collected by older apps can't tell new takes from old.
+  tracksTakes: Schema.Boolean,
 })
 export type Collected = typeof Collected.Type
 
@@ -196,6 +199,7 @@ export const shelfOf = (ops: ReadonlyArray<Op>): Shelf => {
             trackCount: tape.trackCount,
             collectedAt: tape.collectedAt,
             seenTakes: tape.seenTakes ?? [],
+            tracksTakes: tape.seenTakes !== undefined,
           })),
         ),
       ),

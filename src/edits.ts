@@ -6,6 +6,7 @@ import { defineTaggedUnion } from 'foldkit/schema'
 import { type DeviceState } from './shared/device'
 import * as Hlc from './shared/hlc'
 import {
+  Collected,
   type Op,
   followKey,
   latestStamp,
@@ -15,7 +16,10 @@ import {
   saveKey,
   tapeKey,
 } from './shared/shelf'
-import { TapeRef } from './shared/tapeRef'
+import { TapeRef, parseRef } from './shared/tapeRef'
+
+const isEvolutionRef = (ref: string): boolean =>
+  Option.exists(parseRef(ref), tape => tape._tag === 'Evolution')
 
 export const Edit = defineTaggedUnion({
   Follow: { origin: Schema.String, name: Schema.String },
@@ -35,6 +39,8 @@ export const Edit = defineTaggedUnion({
     seenTakes: Schema.Array(Schema.String),
   },
   Uncollect: { ref: TapeRef },
+  // Rewrites a collected Evolution tape's seen takes, keeping the rest.
+  SeeTakes: { tape: Collected, seenTakes: Schema.Array(Schema.String) },
   PutMix: { mixId: Schema.String, code: Schema.String },
   DeleteMix: { mixId: Schema.String },
   SetPref: { name: Schema.String, value: Schema.String },
@@ -68,7 +74,20 @@ const changeOf = (edit: Edit, nowMs: number): Change =>
         artist,
         trackCount,
         collectedAt: nowMs,
-        ...(Array.isReadonlyArrayNonEmpty(seenTakes) ? { seenTakes } : {}),
+        // NOTE: Evolution tapes always carry the list, even empty, so an
+        // empty list (no takes yet) reads differently from an older app's
+        // missing one.
+        ...(isEvolutionRef(ref) || Array.isReadonlyArrayNonEmpty(seenTakes)
+          ? { seenTakes }
+          : {}),
+      }),
+    SeeTakes: ({ tape, seenTakes }) =>
+      set(tapeKey(tape.ref), {
+        title: tape.title,
+        artist: tape.artist,
+        trackCount: tape.trackCount,
+        collectedAt: tape.collectedAt,
+        seenTakes,
       }),
     Uncollect: ({ ref }) => clear(tapeKey(ref)),
     PutMix: ({ mixId, code }) => set(mixKey(mixId), { code, updatedAt: nowMs }),

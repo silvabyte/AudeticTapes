@@ -4,7 +4,7 @@
 
 import { Array, Option } from 'effect'
 
-import { offlineBlob } from '../offline/store'
+import { hasSavedCopy, offlineBlob } from '../offline/store'
 import {
   type AudioEvent,
   type AudioOutput,
@@ -56,6 +56,12 @@ export const makeWebOutput = (): AudioOutput => {
     knownDurationMs: 0,
     transport: noTransport,
     objectUrl: Option.none<string>(),
+    // NOTE: Bumped by every load and stop. A load that waited on a saved copy
+    // checks it afterwards, so a newer load or a stop always wins.
+    generation: 0,
+    // Whether the fan still wants the pending load to play.
+    playWanted: false,
+    isLoadPending: false,
     listeners: new Set<(event: AudioEvent) => void>(),
   }
 
@@ -171,42 +177,70 @@ export const makeWebOutput = (): AudioOutput => {
 
   const detach = { run: Option.none<() => void>() }
 
-  const sourceFor = (src: string): Promise<string> =>
-    offlineBlob(src).then(maybeBlob =>
-      Option.match(maybeBlob, {
-        onNone: () => src,
-        onSome: blob => {
-          const url = URL.createObjectURL(blob)
-          state.objectUrl = Option.some(url)
-          return url
-        },
-      }),
-    )
+  const publishNowPlaying = (nowPlaying: NowPlaying): void => {
+    if (hasMediaSession()) {
+      navigator.mediaSession.metadata = new MediaMetadata({
+        title: nowPlaying.title,
+        artist: nowPlaying.artist,
+        album: nowPlaying.album,
+        artwork: ARTWORK,
+      })
+      publishTransport()
+    }
+  }
+
+  // NOTE: Songs without a saved copy start in the same task as the tap. A
+  // saved one waits on IndexedDB for its Blob, then plays unless a newer load
+  // or a stop came first (its object URL is then let go) or the fan paused.
+  const loadSaved = async (src: string, generation: number): Promise<void> => {
+    const maybeBlob = await offlineBlob(src)
+    if (generation !== state.generation) {
+      return
+    }
+    state.isLoadPending = false
+    audio.src = Option.match(maybeBlob, {
+      onNone: () => src,
+      onSome: blob => {
+        const url = URL.createObjectURL(blob)
+        state.objectUrl = Option.some(url)
+        return url
+      },
+    })
+    return state.playWanted ? audio.play() : undefined
+  }
 
   return {
     kind: 'Web',
-    load: async (src: string, nowPlaying: NowPlaying, transport: Transport) => {
+    load: (src: string, nowPlaying: NowPlaying, transport: Transport) => {
+      state.generation += 1
       state.knownDurationMs = nowPlaying.knownDurationMs
       state.transport = transport
+      state.playWanted = true
       releaseObjectUrl()
-      audio.src = await sourceFor(src)
-      if (hasMediaSession()) {
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: nowPlaying.title,
-          artist: nowPlaying.artist,
-          album: nowPlaying.album,
-          artwork: ARTWORK,
-        })
-        publishTransport()
+      publishNowPlaying(nowPlaying)
+      if (hasSavedCopy(src)) {
+        state.isLoadPending = true
+        return loadSaved(src, state.generation)
       }
+      state.isLoadPending = false
+      audio.src = src
       return audio.play()
     },
-    resume: () => audio.play(),
-    pause: () => audio.pause(),
+    resume: () => {
+      state.playWanted = true
+      return state.isLoadPending ? Promise.resolve() : audio.play()
+    },
+    pause: () => {
+      state.playWanted = false
+      audio.pause()
+    },
     seek: (positionMs: number) => {
       audio.currentTime = positionMs / 1000
     },
     stop: () => {
+      state.generation += 1
+      state.playWanted = false
+      state.isLoadPending = false
       audio.pause()
       audio.removeAttribute('src')
       audio.load()

@@ -36,6 +36,10 @@ const StoredTape = Schema.Struct({
   tracks: Schema.Array(StoredTrack),
   bytes: Schema.Number,
   savedAt: Schema.Number,
+  // False while its songs are still being saved, so a save the app was
+  // closed in the middle of shows up again (to retry or remove) instead of
+  // leaving songs on the device that nothing lists. Absent means complete.
+  isComplete: Schema.optionalKey(Schema.Boolean),
 })
 
 const decodeStoredTape = Schema.decodeUnknownOption(
@@ -50,6 +54,7 @@ export interface OfflineTape {
   readonly tracks: ReadonlyArray<Track>
   readonly bytes: number
   readonly savedAt: number
+  readonly isComplete: boolean
 }
 
 export const encodeTape = (tape: OfflineTape): string =>
@@ -68,6 +73,7 @@ export const encodeTape = (tape: OfflineTape): string =>
 export const decodeTape = (text: unknown): Option.Option<OfflineTape> =>
   Option.map(decodeStoredTape(text), stored => ({
     ...stored,
+    isComplete: stored.isComplete ?? true,
     tracks: Array.map(stored.tracks, ({ durationMs, ...track }) => ({
       ...track,
       maybeDurationMs: Option.fromNullishOr(durationMs),
@@ -117,12 +123,33 @@ const db = (): Promise<IDBDatabase> =>
 const store = (name: string, mode: IDBTransactionMode) =>
   db().then(open => open.transaction(name, mode).objectStore(name))
 
+// NOTE: Which URLs this browser has a copy of, known synchronously, so the
+// web player only waits on IndexedDB for songs that are saved. Waiting first
+// on every ▶ would lose the tap that lets Safari start audio. Filled when the
+// shelf lists its saved tapes at boot, and kept current by save and remove.
+const savedUrls = new Set<string>()
+
+export const hasSavedCopy = (url: string): boolean => savedUrls.has(url)
+
+const learnSavedUrls = (): Promise<void> =>
+  store(AUDIO_STORE, 'readonly')
+    .then(audio => request(() => audio.getAllKeys()))
+    .then(keys =>
+      keys.forEach(key => {
+        if (typeof key === 'string') {
+          savedUrls.add(key)
+        }
+      }),
+    )
+    .catch(() => undefined)
+
 // TAPES
 
 export const listTapes = (): Promise<ReadonlyArray<OfflineTape>> =>
-  store(TAPE_STORE, 'readonly')
-    .then(tapes => request(() => tapes.getAll()))
-    .then(records => Array.getSomes(Array.map(records, decodeTape)))
+  Promise.all([
+    store(TAPE_STORE, 'readonly').then(tapes => request(() => tapes.getAll())),
+    hasNativeAudio() ? Promise.resolve() : learnSavedUrls(),
+  ]).then(([records]) => Array.getSomes(Array.map(records, decodeTape)))
 
 export const putTape = (tape: OfflineTape): Promise<void> =>
   store(TAPE_STORE, 'readwrite')
@@ -173,10 +200,16 @@ const saveInDatabase = async (
   url: string,
   savedAt: number,
 ): Promise<number> => {
+  const existing = await offlineBlob(url)
+  if (Option.isSome(existing)) {
+    savedUrls.add(url)
+    return existing.value.size
+  }
   const blob = await fetchAudio(url)
   const audio = await store(AUDIO_STORE, 'readwrite')
   const record: AudioRecord = { blob, savedAt }
   await request(() => audio.put(record, url))
+  savedUrls.add(url)
   return blob.size
 }
 
@@ -190,7 +223,10 @@ export const removeAudio = (url: string): Promise<void> =>
   hasNativeAudio()
     ? TapesAudio.removeDownload({ url })
     : store(AUDIO_STORE, 'readwrite')
-        .then(audio => request(() => audio.delete(url)))
+        .then(audio => {
+          savedUrls.delete(url)
+          return request(() => audio.delete(url))
+        })
         .then(() => undefined)
 
 // The fan's copy of `url` as a Blob, when this device has one. The web

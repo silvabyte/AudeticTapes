@@ -228,6 +228,11 @@ const byNewest = Order.flip(
   ),
 )
 
+const unreadFirst = Order.combine(
+  Order.flip(Order.mapInput(Order.Boolean, (item: InboxItem) => item.isUnread)),
+  byNewest,
+)
+
 export const inboxItems = (
   shelf: Shelf,
   sites: Sites,
@@ -274,7 +279,7 @@ export const inboxItems = (
         ),
     }),
   )
-  return Array.sort([...items, ...newTakeItems(shelf, sites, readAt)], byNewest)
+  return Array.sort([...items, ...newTakeItems(shelf, sites)], unreadFirst)
 }
 
 const evolutionTapes = (
@@ -298,51 +303,77 @@ const evolutionTapes = (
     ),
   )
 
-// NOTE: Only tapes collected by an app that remembers the takes it saw can
-// tell new takes from old ones; tapes collected before that show none.
-const newTakeItems = (
+// The takes on a collected Evolution tape the fan hasn't seen yet, for tapes
+// collected by an app that remembers the takes it saw (older ones can't tell
+// new takes from old). Needs the artist's site loaded.
+const unseenTakes = (
   shelf: Shelf,
   sites: Sites,
-  readAt: number,
-): ReadonlyArray<InboxItem> =>
+): ReadonlyArray<{
+  readonly collected: Collected
+  readonly origin: string
+  readonly site: Site
+  readonly track: SiteTrack
+  readonly unseen: ReadonlyArray<EvolutionTake>
+}> =>
   Array.flatMap(evolutionTapes(shelf), ({ collected, origin, songId }) =>
-    Array.isReadonlyArrayEmpty(collected.seenTakes)
-      ? []
-      : Option.match(
+    collected.tracksTakes
+      ? Option.match(
           Option.flatMap(loadedSite(sites, origin), site =>
             Option.map(findTrack(site, songId), track => ({ site, track })),
           ),
           {
             onNone: () => [],
-            onSome: ({ site, track }) =>
-              Array.map(
-                Array.filter(
-                  track.evolution,
-                  take => !Array.contains(collected.seenTakes, take.takeId),
-                ),
-                (take): InboxItem => {
-                  const maybeAt = Option.orElse(
-                    take.maybeSharedAt,
-                    () => take.maybeRecordedAt,
-                  )
-                  return {
-                    origin,
-                    artist: site.name,
-                    songId,
-                    title: `${takeLabel(take)} added to ${track.title}`,
-                    kind: 'NewTake',
-                    maybeReleasedAt: maybeAt,
-                    isUnread: Option.match(maybeAt, {
-                      onNone: () => collected.collectedAt > readAt,
-                      onSome: at => at > readAt,
-                    }),
-                    maybeTake: Option.some(take),
-                  }
-                },
-              ),
+            onSome: ({ site, track }) => {
+              const unseen = Array.filter(
+                track.evolution,
+                take => !Array.contains(collected.seenTakes, take.takeId),
+              )
+              return Array.isReadonlyArrayEmpty(unseen)
+                ? []
+                : [{ collected, origin, site, track, unseen }]
+            },
           },
-        ),
+        )
+      : [],
   )
+
+// NOTE: A take is new until the fan marks the Inbox read, which marks it
+// seen (takesToMarkSeen). Its date is when it was recorded, often long
+// before it was shared, so it can't decide what's unread.
+const newTakeItems = (shelf: Shelf, sites: Sites): ReadonlyArray<InboxItem> =>
+  Array.flatMap(unseenTakes(shelf, sites), ({ origin, site, track, unseen }) =>
+    Array.map(unseen, (take): InboxItem => ({
+      origin,
+      artist: site.name,
+      songId: track.songId,
+      title: `${takeLabel(take)} added to ${track.title}`,
+      kind: 'NewTake',
+      maybeReleasedAt: Option.orElse(
+        take.maybeSharedAt,
+        () => take.maybeRecordedAt,
+      ),
+      isUnread: true,
+      maybeTake: Option.some(take),
+    })),
+  )
+
+// What marking the Inbox read records for Evolution tapes: every take shared
+// so far, seen.
+export const takesToMarkSeen = (
+  shelf: Shelf,
+  sites: Sites,
+): ReadonlyArray<{
+  readonly tape: Collected
+  readonly seenTakes: ReadonlyArray<string>
+}> =>
+  Array.map(unseenTakes(shelf, sites), ({ collected, track }) => ({
+    tape: collected,
+    seenTakes: Array.dedupe([
+      ...collected.seenTakes,
+      ...Array.map(track.evolution, take => take.takeId),
+    ]),
+  }))
 
 export const unreadCount = (shelf: Shelf, sites: Sites): number =>
   Array.length(Array.filter(inboxItems(shelf, sites), item => item.isUnread))
@@ -496,9 +527,16 @@ export const exploreCardOrigins = (
   sites: Sites,
   cards: Cards,
 ): ReadonlyArray<string> =>
+  // NOTE: A site whose catalog is loading or loaded already gives its name
+  // and neighbors. One that failed still needs its card, or its row would
+  // stay "Reading" for good.
   Array.filter(
     Array.map(exploreSites(shelf, sites, cards), site => site.origin),
-    origin => !Record.has(sites, origin),
+    origin =>
+      !Option.exists(
+        Record.get(sites, origin),
+        data => data._tag !== 'Failure',
+      ),
   )
 
 // TAPES

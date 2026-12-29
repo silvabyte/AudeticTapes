@@ -133,6 +133,11 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
     @Override
     protected void handleOnDestroy() {
         QueueForwardingPlayer.setRemoteListener(null);
+        // Nothing can play the next song without the app's queue.
+        QueueForwardingPlayer current = PlaybackService.currentPlayer();
+        if (current != null) {
+            current.setHasNext(false);
+        }
         main.removeCallbacks(reportTime);
         if (controller != null) {
             controller.removeListener(playerListener);

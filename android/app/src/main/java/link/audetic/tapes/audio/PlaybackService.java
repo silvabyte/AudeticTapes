@@ -78,13 +78,14 @@ public class PlaybackService extends MediaSessionService {
         return session;
     }
 
-    // Swiping the app away stops the music only when nothing is playing;
-    // otherwise it keeps going, as fans expect from a music app.
+    // Swiping the app away stops the music. The queue (the rest of the
+    // tape) lives in the app's WebView, which is gone with the task, so a
+    // song left playing could neither move on nor be controlled from the
+    // app once it reopened. Screen off and app in the background keep
+    // playing as usual. A native queue would let this keep going.
     @Override
     public void onTaskRemoved(@Nullable Intent rootIntent) {
-        if (session == null || !session.getPlayer().getPlayWhenReady() || session.getPlayer().getMediaItemCount() == 0) {
-            stopSelf();
-        }
+        pauseAllPlayersAndStopSelf();
     }
 
     @Override

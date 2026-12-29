@@ -8,6 +8,7 @@ import { decodeTape, encodeTape } from './offline/store'
 import { booted, wrens } from './test/fixtures'
 import { type Track } from './track'
 import {
+  NoteSaving,
   RecordDownload,
   RemoveAudio,
   RemoveDownload,
@@ -59,9 +60,16 @@ describe('saving a tape for offline listening', () => {
         )
       }),
       Command.expectExact(
+        NoteSaving({
+          ref: albumRef,
+          title: 'Tidelines',
+          artist: 'Wrens',
+          tracks,
+        }),
         SaveTrack({ ref: albumRef, src: tracks[0]?.src ?? '' }),
         RequestPersistence(),
       ),
+      Command.resolve(NoteSaving, Message.CompletedNoteSaving()),
       Command.resolve(
         RequestPersistence,
         Message.CompletedRequestPersistence({ isPersisted: true }),
@@ -119,6 +127,7 @@ describe('saving a tape for offline listening', () => {
       update,
       given(booted('https://tapes.audetic.link/')),
       message(saveAlbum),
+      Command.resolve(NoteSaving, Message.CompletedNoteSaving()),
       Command.resolve(
         RequestPersistence,
         Message.CompletedRequestPersistence({ isPersisted: false }),
@@ -226,6 +235,7 @@ describe('saving a tape for offline listening', () => {
               tracks,
               bytes: 3000,
               savedAt: 1,
+              isComplete: true,
             },
             {
               ref: singleRef,
@@ -234,6 +244,7 @@ describe('saving a tape for offline listening', () => {
               tracks: [take('a')],
               bytes: 1000,
               savedAt: 2,
+              isComplete: true,
             },
           ],
         }),
@@ -249,6 +260,81 @@ describe('saving a tape for offline listening', () => {
       model(removed => {
         expect(Record.keys(removed.downloads)).toEqual([singleRef])
       }),
+    )
+  })
+
+  test('saving again while the last copy is still being removed waits', () => {
+    const saving = update(booted('https://tapes.audetic.link/'), saveAlbum)
+    const removing = update(
+      saving.model,
+      Message.ClickedRemoveOffline({ ref: albumRef }),
+    )
+    story(
+      update,
+      given(removing.model),
+      message(saveAlbum),
+      Command.expectNone(),
+      model(waiting => {
+        expect(downloadOf(waiting, albumRef)).toEqual(Option.none())
+        expect(Option.isSome(waiting.maybeNotice)).toBe(true)
+      }),
+      message(Message.CompletedRemoveOffline({ ref: albumRef })),
+      message(saveAlbum),
+      Command.expectHas(
+        SaveTrack({ ref: albumRef, src: tracks[0]?.src ?? '' }),
+      ),
+      Command.resolve(NoteSaving, Message.CompletedNoteSaving()),
+      Command.resolve(
+        RequestPersistence,
+        Message.CompletedRequestPersistence({ isPersisted: true }),
+      ),
+      Command.resolve(
+        SaveTrack,
+        Message.FailedSaveTrack({
+          ref: albumRef,
+          src: tracks[0]?.src ?? '',
+          reason: 'offline',
+        }),
+      ),
+    )
+  })
+
+  test('a save the app closed in the middle of comes back, ready to retry', () => {
+    story(
+      update,
+      given(booted('https://tapes.audetic.link/')),
+      message(
+        Message.SucceededLoadDownloads({
+          tapes: [
+            {
+              ref: albumRef,
+              title: 'Tidelines',
+              artist: 'Wrens',
+              tracks,
+              bytes: 0,
+              savedAt: 1,
+              isComplete: false,
+            },
+          ],
+        }),
+      ),
+      model(restored => {
+        expect(
+          Option.map(downloadOf(restored, albumRef), ({ _tag }) => _tag),
+        ).toEqual(Option.some('Failed'))
+      }),
+      message(Message.ClickedRetrySave({ ref: albumRef })),
+      Command.expectExact(
+        SaveTrack({ ref: albumRef, src: tracks[0]?.src ?? '' }),
+      ),
+      Command.resolve(
+        SaveTrack,
+        Message.FailedSaveTrack({
+          ref: albumRef,
+          src: tracks[0]?.src ?? '',
+          reason: 'offline',
+        }),
+      ),
     )
   })
 
@@ -282,8 +368,26 @@ describe('the saved-tape record', () => {
       tracks: [take('a'), { ...take('b'), maybeDurationMs: Option.none() }],
       bytes: 3000,
       savedAt: 7,
+      isComplete: false,
     }
     expect(decodeTape(encodeTape(tape))).toEqual(Option.some(tape))
+  })
+
+  test('a record from before unfinished saves were noted counts as complete', () => {
+    const { isComplete: _, ...older } = JSON.parse(
+      encodeTape({
+        ref: albumRef,
+        title: 'Tidelines',
+        artist: 'Wrens',
+        tracks: [],
+        bytes: 0,
+        savedAt: 1,
+        isComplete: false,
+      }),
+    )
+    expect(
+      Option.map(decodeTape(JSON.stringify(older)), tape => tape.isComplete),
+    ).toEqual(Option.some(true))
   })
 
   test('a damaged record is skipped, not fatal', () => {
