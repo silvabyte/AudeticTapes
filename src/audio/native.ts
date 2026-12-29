@@ -101,6 +101,7 @@ export const makeNativeOutput = (): AudioOutput => {
       TapesAudio.pause().catch(ignore)
     },
     seek: positionMs => {
+      last.positionMs = positionMs
       TapesAudio.seek({ positionMs }).catch(ignore)
     },
     stop: () => {

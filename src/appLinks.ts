@@ -15,9 +15,13 @@ import { App } from '@capacitor/app'
 // audetic-tapes://explore opens /explore; audetic-tapes://c?site=… a site.
 export const APP_SCHEME = 'audetic-tapes:'
 
+// Always one leading slash: `audetic-tapes:/explore` has no host, and a
+// path starting `//` would name another origin.
 const schemePath = (url: URL): string =>
-  `/${url.host}${url.pathname}`.replace(/\/+$/, '').replace(/^$/, '/') +
-  `${url.search}${url.hash}`
+  `/${url.host}${url.pathname}`
+    .replace(/^\/+/, '/')
+    .replace(/\/+$/, '')
+    .replace(/^$/, '/') + `${url.search}${url.hash}`
 
 // The in-app path (with query and fragment) for a link to Tapes, or None for
 // anything else.

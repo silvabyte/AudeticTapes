@@ -906,6 +906,14 @@ const savedDownload = (tape: SavedTape): Download =>
     savedAt: tape.savedAt,
   })
 
+// Whether `download` is saving `src` right now.
+const isSavingTrack = (download: Download, src: string): boolean =>
+  download._tag === 'Saving' &&
+  Option.exists(
+    Array.get(download.tracks, download.done),
+    track => track.src === src,
+  )
+
 const withDownload = (model: Model, ref: string, download: Download): Model =>
   modifyFields(model, {
     downloads: downloads => Record.set(downloads, ref, download),
@@ -1166,14 +1174,8 @@ export const update = (model: Model, message: Message) =>
 
     SucceededSaveTrack: ({ ref, src, bytes }) =>
       Option.match(
-        Option.filter(
-          Record.get(model.downloads, ref),
-          download =>
-            download._tag === 'Saving' &&
-            Option.exists(
-              Array.get(download.tracks, download.done),
-              track => track.src === src,
-            ),
+        Option.filter(Record.get(model.downloads, ref), download =>
+          isSavingTrack(download, src),
         ),
         {
           onNone: () => ({
@@ -1193,27 +1195,34 @@ export const update = (model: Model, message: Message) =>
         },
       ),
 
-    FailedSaveTrack: ({ ref, reason }) =>
-      Option.match(Record.get(model.downloads, ref), {
-        onNone: () => ({ model }),
-        onSome: download =>
-          download._tag === 'Saving'
-            ? {
-                model: withDownload(
-                  model,
-                  ref,
-                  Download.Failed({
-                    title: download.title,
-                    artist: download.artist,
-                    tracks: download.tracks,
-                    done: download.done,
-                    bytes: download.bytes,
-                    reason,
-                  }),
-                ),
-              }
-            : { model },
-      }),
+    // Only the song being saved now can stop the save: a late answer from a
+    // save the fan cancelled and started again is ignored.
+    FailedSaveTrack: ({ ref, src, reason }) =>
+      Option.match(
+        Option.filter(Record.get(model.downloads, ref), download =>
+          isSavingTrack(download, src),
+        ),
+        {
+          onNone: () => ({ model }),
+          onSome: download =>
+            download._tag === 'Saving'
+              ? {
+                  model: withDownload(
+                    model,
+                    ref,
+                    Download.Failed({
+                      title: download.title,
+                      artist: download.artist,
+                      tracks: download.tracks,
+                      done: download.done,
+                      bytes: download.bytes,
+                      reason,
+                    }),
+                  ),
+                }
+              : { model },
+        },
+      ),
 
     SucceededRecordDownload: ({ ref, savedAt }) =>
       Option.match(Record.get(model.downloads, ref), {

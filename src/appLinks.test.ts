@@ -26,6 +26,10 @@ describe('links that open the native app', () => {
       Option.some('/m#M1abc'),
     )
     expect(appPathOf('audetic-tapes://')).toEqual(Option.some('/'))
+    expect(appPathOf('audetic-tapes:/explore')).toEqual(Option.some('/explore'))
+    expect(appPathOf('audetic-tapes:////evil.example/x')).toEqual(
+      Option.some('/evil.example/x'),
+    )
   })
 
   test('anything else is ignored', () => {

@@ -299,6 +299,49 @@ describe('saving a tape for offline listening', () => {
     )
   })
 
+  test('a late failure from a cancelled save doesn’t stop the next one', () => {
+    // Saving again from track a, after the fan cancelled a save that was
+    // on track b; that cancelled request for b fails late.
+    const savingAgain: Model = {
+      ...booted('https://tapes.audetic.link/'),
+      downloads: {
+        [albumRef]: Download.Saving({
+          title: 'Tidelines',
+          artist: 'Wrens',
+          tracks,
+          done: 0,
+          bytes: 0,
+        }),
+      },
+    }
+    const stateOf = (current: Model) =>
+      Option.map(downloadOf(current, albumRef), ({ _tag }) => _tag)
+    story(
+      update,
+      given(savingAgain),
+      message(
+        Message.FailedSaveTrack({
+          ref: albumRef,
+          src: tracks[1]?.src ?? '',
+          reason: 'offline',
+        }),
+      ),
+      model(current => {
+        expect(stateOf(current)).toEqual(Option.some('Saving'))
+      }),
+      message(
+        Message.FailedSaveTrack({
+          ref: albumRef,
+          src: tracks[0]?.src ?? '',
+          reason: 'offline',
+        }),
+      ),
+      model(current => {
+        expect(stateOf(current)).toEqual(Option.some('Failed'))
+      }),
+    )
+  })
+
   test('a save the app closed in the middle of comes back, ready to retry', () => {
     story(
       update,

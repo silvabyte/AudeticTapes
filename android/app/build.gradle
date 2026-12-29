@@ -9,9 +9,14 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 def media3Version = rootProject.ext.media3Version
 
 // The app's version is the web app's: package.json, which the release
-// script bumps. versionCode orders releases for Android (1.2.3 -> 10203).
+// script bumps. versionCode orders releases for Android (1.2.3 -> 1002003),
+// with room for 999 minor and patch releases each.
 def appVersion = new groovy.json.JsonSlurper().parse(file('../../package.json')).version
-def appVersionCode = appVersion.tokenize('.-')[0..2].collect { it as int }.with { it[0] * 10000 + it[1] * 100 + it[2] }
+def appVersionParts = appVersion.tokenize('.-')[0..2].collect { it as int }
+if (appVersionParts[1] > 999 || appVersionParts[2] > 999) {
+    throw new GradleException("versionCode can't order ${appVersion}: minor and patch must stay under 1000.")
+}
+def appVersionCode = appVersionParts.with { it[0] * 1000000 + it[1] * 1000 + it[2] }
 
 android {
     namespace = "link.audetic.tapes"

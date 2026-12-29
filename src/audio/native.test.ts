@@ -68,6 +68,18 @@ describe('the Android audio output', () => {
     expect(events).toEqual(['Time'])
   })
 
+  test('a seek made while the song was dropped is where it comes back', async () => {
+    const output = makeNativeOutput()
+    await output.load(src, nowPlaying, transport)
+    plugin.listener.current({ type: 'time', positionMs: 7_500 })
+    output.seek(12_000)
+    plugin.play.mockImplementationOnce(nothingLoaded)
+
+    await output.resume()
+
+    expect(plugin.seek).toHaveBeenLastCalledWith({ positionMs: 12_000 })
+  })
+
   test('other failures still reach the player', async () => {
     const output = makeNativeOutput()
     await output.load(src, nowPlaying, transport)
