@@ -123,6 +123,35 @@ const db = (): Promise<IDBDatabase> =>
 const store = (name: string, mode: IDBTransactionMode) =>
   db().then(open => open.transaction(name, mode).objectStore(name))
 
+const OUT_OF_ROOM =
+  'This device is out of room for saved songs. Remove a saved tape to make space.'
+
+// A change that counts only once it's on disk: a request's success comes
+// before its transaction commits, and a commit can still fail (a browser out
+// of storage aborts it).
+const write = (
+  name: string,
+  change: (objects: IDBObjectStore) => void,
+): Promise<void> =>
+  db().then(
+    open =>
+      new Promise((resolve, reject) => {
+        const transaction = open.transaction(name, 'readwrite')
+        const fail = () => {
+          const error = transaction.error
+          reject(
+            error?.name === 'QuotaExceededError'
+              ? new Error(OUT_OF_ROOM)
+              : (error ?? new Error('This device couldn’t save that.')),
+          )
+        }
+        transaction.oncomplete = () => resolve()
+        transaction.onabort = fail
+        transaction.onerror = fail
+        change(transaction.objectStore(name))
+      }),
+  )
+
 // NOTE: Which URLs this browser has a copy of, known synchronously, so the
 // web player only waits on IndexedDB for songs that are saved. Waiting first
 // on every ▶ would lose the tap that lets Safari start audio. Filled when the
@@ -152,14 +181,10 @@ export const listTapes = (): Promise<ReadonlyArray<OfflineTape>> =>
   ]).then(([records]) => Array.getSomes(Array.map(records, decodeTape)))
 
 export const putTape = (tape: OfflineTape): Promise<void> =>
-  store(TAPE_STORE, 'readwrite')
-    .then(tapes => request(() => tapes.put(encodeTape(tape), tape.ref)))
-    .then(() => undefined)
+  write(TAPE_STORE, tapes => tapes.put(encodeTape(tape), tape.ref))
 
 export const deleteTape = (ref: string): Promise<void> =>
-  store(TAPE_STORE, 'readwrite')
-    .then(tapes => request(() => tapes.delete(ref)))
-    .then(() => undefined)
+  write(TAPE_STORE, tapes => tapes.delete(ref))
 
 // AUDIO
 
@@ -206,9 +231,8 @@ const saveInDatabase = async (
     return existing.value.size
   }
   const blob = await fetchAudio(url)
-  const audio = await store(AUDIO_STORE, 'readwrite')
   const record: AudioRecord = { blob, savedAt }
-  await request(() => audio.put(record, url))
+  await write(AUDIO_STORE, audio => audio.put(record, url))
   savedUrls.add(url)
   return blob.size
 }
@@ -222,12 +246,10 @@ export const saveAudio = (url: string, savedAt: number): Promise<number> =>
 export const removeAudio = (url: string): Promise<void> =>
   hasNativeAudio()
     ? TapesAudio.removeDownload({ url })
-    : store(AUDIO_STORE, 'readwrite')
-        .then(audio => {
-          savedUrls.delete(url)
-          return request(() => audio.delete(url))
-        })
-        .then(() => undefined)
+    : write(AUDIO_STORE, audio => {
+        savedUrls.delete(url)
+        audio.delete(url)
+      })
 
 // The fan's copy of `url` as a Blob, when this device has one. The web
 // player plays it through an object URL; the Android player reads its own
