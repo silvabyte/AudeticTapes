@@ -12,7 +12,7 @@ import {
   siteQueue,
   songTape,
 } from '../derive'
-import { formatDuration, indexLabel } from '../format'
+import { formatDuration, indexLabel, plural } from '../format'
 import { Message } from '../message'
 import { type Model } from '../model'
 import { followingRouter, siteHref, tapeHref } from '../route'
@@ -430,7 +430,7 @@ const siteDeck = (model: Model, origin: string, h: H): Html =>
                 ),
               ],
               [
-                `${site.albums.length} albums · ${site.singles.length} singles${Option.match(
+                `${plural(site.albums.length, 'album', 'albums')} · ${plural(site.singles.length, 'single', 'singles')}${Option.match(
                   site.maybeSoftwareVersion,
                   {
                     onNone: () => '',

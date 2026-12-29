@@ -177,7 +177,7 @@ const tapeCard = (tape: Collected, model: Model, h: H): Html => {
         [
           h.Href(tapeHref(tape.ref)),
           h.Class('tape-card block'),
-          h.AriaLabel(`${tapeTitle(tape)} by ${tape.artist}`),
+          h.AriaLabel(`${tapeTitle(tape)}, ${tape.artist}`),
         ],
         [
           cassetteView(

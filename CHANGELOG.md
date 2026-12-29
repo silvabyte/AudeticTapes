@@ -22,6 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Fixed
 
 - Mix, collect and Locker links open in the app when it's installed, including the link that launched it.
+- An artist's page counts "1 album" and "1 single" instead of "1 albums", and screen readers no longer hear "by Mixed by" on a mix's spine.
 
 ## [0.2.1] - 2026-12-26
 
