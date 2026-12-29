@@ -39,6 +39,35 @@ jobs:
       # The vendored @audetic/open-doors must match its lock (packages/README.md).
       - run: bun run check:open-doors
 
+  e2e:
+    # The fan's main paths in a real browser: the built app against three
+    # fake Takes v0.5 sites (scripts/fake-takes.ts writes WAV tones when
+    # ffmpeg isn't installed).
+    needs: check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: oven-sh/setup-bun@v2
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+
+      - run: bun install --frozen-lockfile
+      - run: bunx playwright install --with-deps chromium
+      - run: bun run build
+      - run: bun run test:e2e
+
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: playwright-report
+          path: |
+            playwright-report/
+            test-results/
+          retention-days: 14
+
   android:
     # The Capacitor shell: the web build copied into the Android project,
     # built as a debug APK anyone can sideload to try.

@@ -10,10 +10,11 @@
 //
 //   for port in 8701 8702 8703; do adb reverse tcp:$port tcp:$port; done
 //
-// Audio is generated once with ffmpeg (sine tones, WebM/Opus) into
-// .fake-takes/ and served with Range support and CORS, like a real site.
+// Audio is generated once (sine tones) into .fake-takes/ and served with
+// Range support and CORS, like a real site: WebM/Opus with ffmpeg, plain WAV
+// without it (CI runners), so the sites always start.
 
-import { existsSync, mkdirSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const CACHE = join(import.meta.dir, '..', '.fake-takes')
@@ -139,10 +140,43 @@ const originOf = (port: number): string => `http://localhost:${port}`
 const allTakes = (site: FakeSite): ReadonlyArray<Take> =>
   site.songs.flatMap(song => [song.primary, ...song.evolution])
 
-const audioFile = (item: Take): string => join(CACHE, `${item.takeId}.webm`)
+const HAS_FFMPEG = Bun.which('ffmpeg') !== null
+const AUDIO_EXTENSION = HAS_FFMPEG ? 'webm' : 'wav'
+const AUDIO_TYPE = HAS_FFMPEG ? 'audio/webm' : 'audio/wav'
+
+const audioFile = (item: Take): string =>
+  join(CACHE, `${item.takeId}.${AUDIO_EXTENSION}`)
+
+// 16-bit mono PCM at 8 kHz: about 16 KB a second, plenty for a test tone.
+const writeWav = (path: string, hz: number, seconds: number): void => {
+  const rate = 8000
+  const samples = rate * seconds
+  const buffer = Buffer.alloc(44 + samples * 2)
+  buffer.write('RIFF', 0)
+  buffer.writeUInt32LE(36 + samples * 2, 4)
+  buffer.write('WAVEfmt ', 8)
+  buffer.writeUInt32LE(16, 16)
+  buffer.writeUInt16LE(1, 20)
+  buffer.writeUInt16LE(1, 22)
+  buffer.writeUInt32LE(rate, 24)
+  buffer.writeUInt32LE(rate * 2, 28)
+  buffer.writeUInt16LE(2, 32)
+  buffer.writeUInt16LE(16, 34)
+  buffer.write('data', 36)
+  buffer.writeUInt32LE(samples * 2, 40)
+  for (let index = 0; index < samples; index++) {
+    const value = Math.sin((2 * Math.PI * hz * index) / rate) * 0.2 * 32767
+    buffer.writeInt16LE(Math.round(value), 44 + index * 2)
+  }
+  writeFileSync(path, buffer)
+}
 
 const ensureAudio = async (item: Take): Promise<void> => {
   if (existsSync(audioFile(item))) {
+    return
+  }
+  if (!HAS_FFMPEG) {
+    writeWav(audioFile(item), item.hz, item.seconds)
     return
   }
   const ffmpeg = Bun.spawn(
@@ -233,7 +267,7 @@ const catalog = (site: FakeSite) => ({
 const audioResponse = (request: Request, path: string): Response => {
   const size = statSync(path).size
   const base = {
-    'content-type': 'audio/webm',
+    'content-type': AUDIO_TYPE,
     'accept-ranges': 'bytes',
     'access-control-allow-origin': '*',
     'access-control-expose-headers':

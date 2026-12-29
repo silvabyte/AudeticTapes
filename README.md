@@ -92,7 +92,7 @@ bun install
 bun run dev        # app + relay at http://localhost:1337, no Cloudflare account needed
 ```
 
-`bun run dev` keeps its state on disk and serves everything from one local Worker, the same way production does. To try it with music, either run an Audetic Takes site locally, or `bun run dev:takes`, which serves three small fake Takes v0.5 sites (with Evolution and neighbors) on `http://localhost:8701`–`8703` (it needs `ffmpeg` to make their tones). Paste an address into **Follow**.
+`bun run dev` keeps its state on disk and serves everything from one local Worker, the same way production does. To try it with music, either run an Audetic Takes site locally, or `bun run dev:takes`, which serves three small fake Takes v0.5 sites (with Evolution and neighbors) on `http://localhost:8701`–`8703` (with `ffmpeg` installed their tones are WebM; without it, WAV). Paste an address into **Follow**.
 
 The checks CI runs:
 
@@ -104,6 +104,12 @@ bun run build
 bunx oxfmt --check
 bun run check:migrations
 bun run check:open-doors
+```
+
+And the end-to-end smoke tests: the built app in Chromium against the fake Takes sites, covering follow, collect, play, Evolution, Explore and offline tapes and mixes (`bunx playwright install chromium` once first):
+
+```sh
+bun run build && bun run test:e2e
 ```
 
 ## Deploy

@@ -47,3 +47,7 @@ ios/App/DerivedData/
 *.xcuserstate
 xcuserdata/
 .fake-takes/
+
+# Playwright
+test-results/
+playwright-report/

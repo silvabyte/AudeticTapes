@@ -33,7 +33,7 @@ Audetic Tapes is the fan app of the Audetic suite: one deployment (`tapes.audeti
 - `src/audio/` is the player's audio seam: `AudioOutput` (`output.ts`) with a web implementation (`<audio>` + Media Session) and a native one that talks to the `TapesAudio` Capacitor plugin (Android, Media3). `player.ts` only sees `AudioEvent`s; lock-screen buttons arrive as `Remote*` events.
 - `src/offline/store.ts` keeps saved tapes: track lists in IndexedDB, audio in IndexedDB (web/iOS) or app files via the plugin (Android). Downloads only start from a fan's tap, one tape at a time (`update.ts`, `continueSaving`).
 - `src/evolution.ts` and `readCard` in `src/site.ts` read Takes v0.5 fields leniently and outside the contract's strict decode (see `withoutLenientFields`): a malformed take or neighbor costs only itself.
-- `bun run dev:takes` (`scripts/fake-takes.ts`) serves three fake Takes v0.5 sites on :8701–8703 for trying Evolution, neighbors and offline saves. `scripts/ios-sim.sh` runs the iOS app in the Simulator.
+- `bun run dev:takes` (`scripts/fake-takes.ts`) serves three fake Takes v0.5 sites on :8701–8703 for trying Evolution, neighbors and offline saves. `bun run test:e2e` (Playwright, `e2e/`) runs the built app against them; build first. `scripts/ios-sim.sh` runs the iOS app in the Simulator.
 
 ### Running
 
