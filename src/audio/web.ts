@@ -189,6 +189,21 @@ export const makeWebOutput = (): AudioOutput => {
     }
   }
 
+  // NOTE: The browser rejects a pending play() with AbortError when a pause, a
+  // stop or a newer load cuts it short. That's the fan changing their mind,
+  // not a song that can't be played. A failure left over from an older load
+  // doesn't count either.
+  const play = (): Promise<void> => {
+    const { generation } = state
+    return audio.play().catch((error: unknown) => {
+      const isInterrupted =
+        error instanceof DOMException && error.name === 'AbortError'
+      if (!isInterrupted && generation === state.generation) {
+        throw error
+      }
+    })
+  }
+
   // NOTE: Songs without a saved copy start in the same task as the tap. A
   // saved one waits on IndexedDB for its Blob, then plays unless a newer load
   // or a stop came first (its object URL is then let go) or the fan paused.
@@ -206,7 +221,7 @@ export const makeWebOutput = (): AudioOutput => {
         return url
       },
     })
-    return state.playWanted ? audio.play() : undefined
+    return state.playWanted ? play() : undefined
   }
 
   return {
@@ -224,11 +239,11 @@ export const makeWebOutput = (): AudioOutput => {
       }
       state.isLoadPending = false
       audio.src = src
-      return audio.play()
+      return play()
     },
     resume: () => {
       state.playWanted = true
-      return state.isLoadPending ? Promise.resolve() : audio.play()
+      return state.isLoadPending ? Promise.resolve() : play()
     },
     pause: () => {
       state.playWanted = false
@@ -243,6 +258,12 @@ export const makeWebOutput = (): AudioOutput => {
     },
     seek: (positionMs: number) => {
       audio.currentTime = positionMs / 1000
+      // NOTE: Before the song's metadata is in, the browser keeps this as
+      // where to start and may never fire `seeked`; without this the seek
+      // bar would wait for it through the whole song.
+      if (audio.readyState === HTMLMediaElement.HAVE_NOTHING) {
+        emit({ _tag: 'Seeked' })
+      }
     },
     stop: () => {
       state.generation += 1
