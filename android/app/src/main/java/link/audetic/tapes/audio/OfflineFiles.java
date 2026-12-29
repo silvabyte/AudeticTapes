@@ -24,18 +24,32 @@ final class OfflineFiles {
     private static final long MAX_BYTES = 512L * 1024 * 1024;
     private static final int TIMEOUT_MS = 30_000;
 
+    /** A failure already worded for a fan. */
+    static final class SaveException extends IOException {
+
+        SaveException(String message) {
+            super(message);
+        }
+    }
+
     private OfflineFiles() {}
 
     static File directory(Context context) {
-        File directory = new File(context.getFilesDir(), "offline-audio");
+        // Not backed up: songs would push the app past Android's 25 MB backup
+        // limit, and then the fan's shelf wouldn't be backed up either.
+        File directory = new File(context.getNoBackupFilesDir(), "offline-audio");
         if (!directory.exists() && !directory.mkdirs()) {
-            return context.getFilesDir();
+            return context.getNoBackupFilesDir();
         }
         return directory;
     }
 
     static File fileFor(Context context, String url) {
         return new File(directory(context), sha256(url) + ".audio");
+    }
+
+    private static File partialFor(File file) {
+        return new File(file.getPath() + ".part");
     }
 
     static boolean isSaved(Context context, String url) {
@@ -48,15 +62,31 @@ final class OfflineFiles {
     }
 
     /** Downloads {@code url} unless it is already saved. Returns its size. */
-    static long download(Context context, String url) throws IOException {
+    static long download(Context context, String url) throws SaveException {
+        try {
+            return fetch(context, url);
+        } catch (SaveException worded) {
+            throw worded;
+        } catch (IOException error) {
+            // Android's own messages name hosts and system calls.
+            String message = error.getMessage();
+            throw new SaveException(
+                message != null && message.contains("ENOSPC")
+                    ? "This device is out of room for saved songs. Remove a saved tape to make space."
+                    : "Couldn’t reach the artist’s site. Check your connection and try again."
+            );
+        }
+    }
+
+    private static long fetch(Context context, String url) throws IOException {
         File target = fileFor(context, url);
         if (target.isFile() && target.length() > 0) {
             return target.length();
         }
         if (!isHttps(url)) {
-            throw new IOException("Only https audio can be saved.");
+            throw new SaveException("Only https audio can be saved.");
         }
-        File partial = new File(target.getPath() + ".part");
+        File partial = partialFor(target);
         HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
         connection.setConnectTimeout(TIMEOUT_MS);
         connection.setReadTimeout(TIMEOUT_MS);
@@ -65,10 +95,10 @@ final class OfflineFiles {
         try {
             int status = connection.getResponseCode();
             if (status == 403 || status == 404) {
-                throw new IOException("A song on this tape isn’t public any more.");
+                throw new SaveException("A song on this tape isn’t public any more.");
             }
             if (status < 200 || status >= 300) {
-                throw new IOException("The artist’s site answered " + status + ".");
+                throw new SaveException("The artist’s site answered " + status + ".");
             }
             long total = 0;
             try (InputStream input = connection.getInputStream(); OutputStream output = new FileOutputStream(partial)) {
@@ -77,16 +107,16 @@ final class OfflineFiles {
                 while ((read = input.read(buffer)) != -1) {
                     total += read;
                     if (total > MAX_BYTES) {
-                        throw new IOException("This song is too large to save.");
+                        throw new SaveException("This song is too large to save.");
                     }
                     output.write(buffer, 0, read);
                 }
             }
             if (total == 0) {
-                throw new IOException("The artist’s site sent an empty file.");
+                throw new SaveException("The artist’s site sent an empty file.");
             }
             if (!partial.renameTo(target)) {
-                throw new IOException("The song couldn’t be saved on this phone.");
+                throw new SaveException("The song couldn’t be saved on this phone.");
             }
             return total;
         } finally {
@@ -100,9 +130,12 @@ final class OfflineFiles {
 
     static void remove(Context context, String url) {
         File file = fileFor(context, url);
-        if (file.exists()) {
-            //noinspection ResultOfMethodCallIgnored
-            file.delete();
+        // The .part is left behind when the app is killed mid-download.
+        for (File leftover : new File[] { file, partialFor(file) }) {
+            if (leftover.exists()) {
+                //noinspection ResultOfMethodCallIgnored
+                leftover.delete();
+            }
         }
     }
 

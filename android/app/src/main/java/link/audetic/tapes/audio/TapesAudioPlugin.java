@@ -136,7 +136,7 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
 
     @Override
     protected void handleOnDestroy() {
-        QueueForwardingPlayer.setRemoteListener(null);
+        QueueForwardingPlayer.clearRemoteListener(this);
         // Nothing can play the next song without the app's queue.
         QueueForwardingPlayer current = PlaybackService.currentPlayer();
         if (current != null) {
@@ -236,13 +236,22 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
 
     @PluginMethod
     public void stop(PluginCall call) {
-        main.post(() -> {
+        Runnable stop = () -> {
             main.removeCallbacks(reportTime);
             if (controller != null) {
                 controller.stop();
                 controller.clearMediaItems();
             }
             call.resolve();
+        };
+        main.post(() -> {
+            // A song tapped just before is still waiting for the player to
+            // start: stop after it, or it would play with no player showing.
+            if (connecting != null) {
+                whenConnected.add(stop);
+            } else {
+                stop.run();
+            }
         });
     }
 
@@ -262,9 +271,8 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
                 JSObject result = new JSObject();
                 result.put("bytes", bytes);
                 call.resolve(result);
-            } catch (IOException error) {
-                String message = error.getMessage();
-                call.reject(message == null || message.isEmpty() ? "The song couldn’t be saved." : message);
+            } catch (OfflineFiles.SaveException error) {
+                call.reject(error.getMessage());
             }
         });
     }

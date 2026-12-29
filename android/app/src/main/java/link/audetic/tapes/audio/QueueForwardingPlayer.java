@@ -38,6 +38,14 @@ final class QueueForwardingPlayer extends ForwardingPlayer {
         remoteListener = listener;
     }
 
+    // Only the listener in charge can step down: when Android swaps the app's
+    // screen for a new one, the old one may go after the new one has started.
+    static void clearRemoteListener(RemoteListener listener) {
+        if (remoteListener == listener) {
+            remoteListener = null;
+        }
+    }
+
     void setHasNext(boolean hasNext) {
         if (this.hasNext == hasNext) {
             return;
