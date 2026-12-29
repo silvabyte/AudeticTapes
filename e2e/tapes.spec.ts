@@ -63,7 +63,7 @@ test('an Evolution tape lists every take the artist shared', async ({
 }) => {
   await page.goto(siteLink(WRENS))
   await page.getByRole('link', { name: /Evolution: 3 takes/ }).click()
-  await expect(page.getByText(/Evolution · 3 takes/i)).toBeVisible()
+  await expect(page.getByText(/Evolution · 3\stakes/i)).toBeVisible()
   await expect(button(page, /TK 01/)).toBeVisible()
   await expect(button(page, /TK 03.*the released take/)).toBeVisible()
 })

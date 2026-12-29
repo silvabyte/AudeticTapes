@@ -183,7 +183,22 @@ const cardHeader = (
 ): ReadonlyArray<Html> => [
   h.div(
     [h.Class('flex items-start justify-between gap-3')],
-    [h.p([h.Class('label min-w-0 truncate pt-1')], [kind]), corner],
+    [
+      // Each part of "Evolution · 3 takes" stays whole when a narrow phone
+      // wraps the label beside the corner chip.
+      h.p(
+        [h.Class('label min-w-0 pt-1')],
+        [
+          Array.join(
+            Array.map(kind.split(' · '), part =>
+              part.replaceAll(' ', '\u00a0'),
+            ),
+            ' · ',
+          ),
+        ],
+      ),
+      corner,
+    ],
   ),
   h.h1([h.Class('marker mt-1 text-3xl leading-tight break-words')], [title]),
   byline,
