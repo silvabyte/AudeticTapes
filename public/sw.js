@@ -8,14 +8,30 @@
 //     stream straight from their own sites, under their own caching.
 const CACHE = 'audetic-tapes-shell-v1'
 const SHELL = [
-  '/',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',
 ]
 
+// The page and the scripts and styles it names. On a fan's first visit those
+// load before this worker is in charge, so it fetches them itself: one visit
+// is enough to open Tapes offline.
+const cacheApp = async () => {
+  const cache = await caches.open(CACHE)
+  const page = await fetch('/', { cache: 'no-cache' })
+  if (!page.ok) {
+    throw new Error(`The app answered ${page.status}`)
+  }
+  const html = await page.clone().text()
+  const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(
+    ([, path]) => path,
+  )
+  await cache.addAll([...SHELL, ...assets])
+  await cache.put('/', page)
+}
+
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)))
+  event.waitUntil(cacheApp())
   self.skipWaiting()
 })
 
@@ -58,13 +74,16 @@ self.addEventListener('fetch', event => {
           }
           return response
         })
-        .catch(() => caches.match('/')),
+        .catch(() => caches.match('/', { ignoreVary: true })),
     )
     return
   }
 
+  // Whatever headers a file's answer varies by, its name says which version it
+  // is, so a cached copy always fits. (The page asks for its scripts with other
+  // headers than this worker did, which would otherwise count as a miss.)
   event.respondWith(
-    caches.match(request).then(
+    caches.match(request, { ignoreVary: true }).then(
       cached =>
         cached ??
         fetch(request).then(response => {
