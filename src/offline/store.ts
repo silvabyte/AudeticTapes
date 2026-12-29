@@ -137,7 +137,10 @@ const write = (
     open =>
       new Promise((resolve, reject) => {
         const transaction = open.transaction(name, 'readwrite')
-        const fail = () => {
+        transaction.oncomplete = () => resolve()
+        // NOTE: Every failure ends in abort, a failed request's included
+        // (its error bubbles first, before transaction.error is set).
+        transaction.onabort = () => {
           const error = transaction.error
           reject(
             error?.name === 'QuotaExceededError'
@@ -145,9 +148,6 @@ const write = (
               : (error ?? new Error('This device couldn’t save that.')),
           )
         }
-        transaction.oncomplete = () => resolve()
-        transaction.onabort = fail
-        transaction.onerror = fail
         change(transaction.objectStore(name))
       }),
   )

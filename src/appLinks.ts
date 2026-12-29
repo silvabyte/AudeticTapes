@@ -16,11 +16,13 @@ import { Capacitor } from '@capacitor/core'
 // audetic-tapes://explore opens /explore; audetic-tapes://c?site=… a site.
 export const APP_SCHEME = 'audetic-tapes:'
 
-// Always one leading slash: `audetic-tapes:/explore` has no host, and a
-// path starting `//` would name another origin.
+// NOTE: Always one leading slash. A path starting `//` or `/\` names
+// another origin to the browser (`audetic-tapes:/explore` has no host,
+// and `https://tapes.audetic.link//evil.example` is a valid link).
+const oneLeadingSlash = (path: string): string => path.replace(/^[/\\]+/, '/')
+
 const schemePath = (url: URL): string =>
-  `/${url.host}${url.pathname}`
-    .replace(/^\/+/, '/')
+  oneLeadingSlash(`/${url.host}${url.pathname}`)
     .replace(/\/+$/, '')
     .replace(/^$/, '/') + `${url.search}${url.hash}`
 
@@ -33,7 +35,7 @@ export const appPathOf = (href: string): Option.Option<string> => {
       return Option.some(schemePath(url))
     }
     return url.origin === new URL(DEFAULT_TAPES_URL).origin
-      ? Option.some(`${url.pathname}${url.search}${url.hash}`)
+      ? Option.some(`${oneLeadingSlash(url.pathname)}${url.search}${url.hash}`)
       : Option.none()
   } catch {
     return Option.none()

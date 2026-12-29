@@ -236,6 +236,12 @@ export const toSite = (
 })
 
 const FETCH_TIMEOUT = Duration.seconds(12)
+const NOT_JSON = 'not JSON'
+
+// The site answered, just not with what was asked for (as opposed to not
+// answering at all: offline, timed out, refused).
+const isAnswered = (error: string): boolean =>
+  error.startsWith('HTTP ') || error === NOT_JSON
 
 const getJson = (url: string) =>
   Effect.tryPromise({
@@ -250,7 +256,12 @@ const getJson = (url: string) =>
           ? response.json()
           : Promise.reject(new Error(`HTTP ${response.status}`)),
       ),
-    catch: error => (error instanceof Error ? error.message : String(error)),
+    catch: error =>
+      error instanceof SyntaxError
+        ? NOT_JSON
+        : error instanceof Error
+          ? error.message
+          : String(error),
   }).pipe(
     Effect.timeoutOrElse({
       duration: FETCH_TIMEOUT,
@@ -267,21 +278,26 @@ export const loadCard = (origin: string): Effect.Effect<SiteCard, string> =>
   isBlocked(origin)
     ? Effect.fail('Tapes doesn’t open this site.')
     : getJson(`${origin}${manifestPath}`).pipe(
-        Effect.mapError(() => 'This site can’t be reached right now.'),
-        Effect.flatMap(json =>
-          Option.match(readCard(origin, json), {
-            onNone: () =>
-              Effect.fail(
-                'This isn’t an Audetic Takes site, or it’s older than v0.4.',
-              ),
-            onSome: Effect.succeed,
-          }),
+        Effect.map(json => readCard(origin, json)),
+        // NOTE: Only a site that answered without a manifest gets its
+        // catalog read; one that doesn't answer isn't asked twice.
+        Effect.catch(error =>
+          isAnswered(error)
+            ? Effect.succeed(Option.none<SiteCard>())
+            : Effect.fail('This site can’t be reached right now.'),
         ),
-        Effect.catch(manifestError =>
-          readSite(origin, Option.none()).pipe(
-            Effect.map(cardOfSite),
-            Effect.mapError(() => manifestError),
-          ),
+        Effect.flatMap(maybeCard =>
+          Option.match(maybeCard, {
+            onSome: Effect.succeed,
+            onNone: () =>
+              readSite(origin, Option.none()).pipe(
+                Effect.map(cardOfSite),
+                Effect.mapError(
+                  () =>
+                    'This isn’t an Audetic Takes site, or it can’t be read right now.',
+                ),
+              ),
+          }),
         ),
       )
 

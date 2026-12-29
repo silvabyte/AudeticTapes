@@ -237,7 +237,16 @@ describe('Explore’s card for a neighbor', () => {
   test('a site with neither says why', async () => {
     serve({})
     await expect(Effect.runPromise(loadCard(origin))).rejects.toThrow(
+      'isn’t an Audetic Takes site',
+    )
+  })
+
+  test('a site that doesn’t answer is asked once, not for its catalog too', async () => {
+    const fetch = vi.fn(() => Promise.reject(new TypeError('Failed to fetch')))
+    vi.stubGlobal('fetch', fetch)
+    await expect(Effect.runPromise(loadCard(origin))).rejects.toThrow(
       'can’t be reached',
     )
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })
