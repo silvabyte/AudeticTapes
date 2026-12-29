@@ -19,6 +19,7 @@ import {
   pointerQueue,
   pointerState,
   pointerTitle,
+  savedSongs,
   shellHue,
   songQueue,
   songTape,
@@ -706,13 +707,14 @@ export const sharePanel = (
   )
 }
 
-export const mixRows = (model: Model, mix: Mix): ReadonlyArray<CardRow> =>
-  Array.map(mixPointers(mix), (pointer, index) => {
+export const mixRows = (model: Model, mix: Mix): ReadonlyArray<CardRow> => {
+  const saved = savedSongs(model.downloads)
+  return Array.map(mixPointers(mix), (pointer, index) => {
     const state = pointerState(model.sites, pointer)
     return {
       key: `${index} ${pointer.origin} ${pointer.songId}`,
-      title: pointerTitle(model.sites, pointer),
-      detail: `${pointerArtist(model.sites, pointer)}${
+      title: pointerTitle(model.sites, pointer, saved),
+      detail: `${pointerArtist(model.sites, pointer, saved)}${
         state === 'Teaser'
           ? ' · coming soon'
           : state === 'Gone'
@@ -731,6 +733,7 @@ export const mixRows = (model: Model, mix: Mix): ReadonlyArray<CardRow> =>
       maybeSrc: Option.none(),
     }
   })
+}
 
 export const mixCardView = (
   model: Model,
@@ -740,7 +743,11 @@ export const mixCardView = (
   h: H,
 ): Html => {
   const { isPlayerActive } = viewContext(model)
-  const queue = pointerQueue(model.sites, mixPointers(mix))
+  const queue = pointerQueue(
+    model.sites,
+    mixPointers(mix),
+    savedSongs(model.downloads),
+  )
   const snapshot = mixTape(code, mix)
   return h.div(
     [h.Class('flex flex-1 flex-col')],

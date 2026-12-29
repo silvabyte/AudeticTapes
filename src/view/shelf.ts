@@ -11,6 +11,7 @@ import {
   pointerQueue,
   pointerState,
   pointerTitle,
+  savedSongs,
 } from '../derive'
 import { formatBytes, formatDate, plural } from '../format'
 import { Message } from '../message'
@@ -483,7 +484,8 @@ export const followingView = (
 export const libraryView = (model: Model, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
   const pointers = libraryPointers(shelf)
-  const queue = pointerQueue(model.sites, pointers)
+  const savedCopies = savedSongs(model.downloads)
+  const queue = pointerQueue(model.sites, pointers, savedCopies)
   return h.div(
     [h.Class('flex flex-1 flex-col')],
     [
@@ -519,7 +521,7 @@ export const libraryView = (model: Model, h: H): Html => {
             [h.Class('panel mt-4 divide-y divide-paper-dark/70 px-3')],
             Array.map(saved, (pointer, index) => {
               const state = pointerState(model.sites, pointer)
-              const title = pointerTitle(model.sites, pointer)
+              const title = pointerTitle(model.sites, pointer, savedCopies)
               const queueIndex = Array.findFirstIndex(
                 queue,
                 track =>
@@ -563,7 +565,7 @@ export const libraryView = (model: Model, h: H): Html => {
                           h.span(
                             [h.Class('block truncate text-xs text-ink-soft')],
                             [
-                              `${pointerArtist(model.sites, pointer)}${
+                              `${pointerArtist(model.sites, pointer, savedCopies)}${
                                 state === 'Teaser'
                                   ? ' · coming soon'
                                   : state === 'Gone'

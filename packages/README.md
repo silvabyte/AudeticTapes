@@ -17,4 +17,4 @@ Tapes keeps a byte-for-byte copy here so it installs, builds and deploys on its 
 
   Commit the copy and the updated lock together.
 
-The current copy comes from the `open-doors` branch (Takes v0.4.0, Open Doors), which hasn't reached `main` upstream yet. Once it does, re-sync with `--ref main`. Once `@audetic/open-doors` is published to npm, Tapes will depend on the published version and this folder goes away.
+The current copy comes from the `evolution-neighbors` branch (Takes v0.5.0 Open Doors: Evolution and Neighbors), which hasn't reached `main` upstream yet. Once it does, re-sync with `--ref main`. Once `@audetic/open-doors` is published to npm, Tapes will depend on the published version and this folder goes away.

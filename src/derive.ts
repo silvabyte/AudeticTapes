@@ -6,7 +6,7 @@ import { Array, HashSet, Option, Order, Record, pipe } from 'effect'
 import { AsyncData } from 'foldkit'
 
 import { type EvolutionTake, takeLabel } from './evolution'
-import { type CardData, type SiteData } from './model'
+import { type CardData, type Download, type SiteData } from './model'
 import { type Track } from './player'
 import { type Mix, sitesOf } from './shared/mix'
 import { type Collected, type Shelf } from './shared/shelf'
@@ -119,49 +119,124 @@ export const pointerState = (
       }),
   })
 
-export const pointerTitle = (sites: Sites, pointer: SongPointer): string =>
-  Option.getOrElse(
-    Option.map(
-      Option.flatMap(loadedSite(sites, pointer.origin), site =>
-        findTrack(site, pointer.songId),
-      ),
-      track => track.title,
-    ),
-    () => pointer.fallbackTitle,
+// SAVED SONGS: copies on this device, so a mix or the Library still plays
+// (and still names its songs) when an artist's site can't be read.
+
+export interface SavedSong {
+  readonly track: Track
+  readonly artist: string
+}
+
+// By `${origin} ${songId}`.
+export type SavedSongs = Readonly<Record<string, SavedSong>>
+
+const songKey = (origin: string, songId: string): string =>
+  `${origin} ${songId}`
+
+// Every song in a tape saved on this device. Evolution tapes are left out:
+// their tracks are demo takes, not the song as released.
+export const savedSongs = (
+  downloads: Readonly<Record<string, Download>>,
+): SavedSongs =>
+  Record.fromEntries(
+    Array.flatMap(Record.toEntries(downloads), ([ref, download]) => {
+      const kind = Option.map(parseRef(ref), tape => tape._tag)
+      return download._tag !== 'Saved' || Option.contains(kind, 'Evolution')
+        ? []
+        : Array.map(download.tracks, (track): [string, SavedSong] => [
+            songKey(track.origin, track.songId),
+            {
+              track,
+              // A mix's tracks carry their own artist; an artist's tape
+              // names its artist once.
+              artist: Option.contains(kind, 'Mix')
+                ? track.detail
+                : download.artist,
+            },
+          ])
+    }),
   )
 
-export const pointerArtist = (sites: Sites, pointer: SongPointer): string =>
-  Option.getOrElse(
-    Option.map(loadedSite(sites, pointer.origin), site => site.name),
-    () => pointer.fallbackArtist,
+const savedSong = (
+  saved: SavedSongs,
+  pointer: SongPointer,
+): Option.Option<SavedSong> =>
+  Record.get(saved, songKey(pointer.origin, pointer.songId))
+
+const loadedTrack = (
+  sites: Sites,
+  pointer: SongPointer,
+): Option.Option<SiteTrack> =>
+  Option.flatMap(loadedSite(sites, pointer.origin), site =>
+    findTrack(site, pointer.songId),
   )
 
+export const pointerTitle = (
+  sites: Sites,
+  pointer: SongPointer,
+  saved: SavedSongs,
+): string =>
+  Option.match(loadedTrack(sites, pointer), {
+    onSome: track => track.title,
+    onNone: () =>
+      Option.match(savedSong(saved, pointer), {
+        onNone: () => pointer.fallbackTitle,
+        onSome: ({ track }) => track.title,
+      }),
+  })
+
+export const pointerArtist = (
+  sites: Sites,
+  pointer: SongPointer,
+  saved: SavedSongs,
+): string =>
+  Option.match(loadedSite(sites, pointer.origin), {
+    onSome: site => site.name,
+    onNone: () =>
+      Option.match(savedSong(saved, pointer), {
+        onNone: () => pointer.fallbackArtist,
+        onSome: ({ artist }) => artist,
+      }),
+  })
+
+// What plays for each pointer. A loaded catalog decides; when it isn't
+// loaded, a copy saved on this device plays (its URL is the key the player
+// finds it by), else the stable song URL streams it.
 export const pointerQueue = (
   sites: Sites,
   pointers: ReadonlyArray<SongPointer>,
+  saved: SavedSongs,
 ): ReadonlyArray<Track> =>
   Array.getSomes(
     Array.map(pointers, pointer => {
       const state = pointerState(sites, pointer)
-      const maybeTrack = Option.flatMap(
-        loadedSite(sites, pointer.origin),
-        site => findTrack(site, pointer.songId),
-      )
+      const maybeTrack = loadedTrack(sites, pointer)
+      const maybeSaved = Option.isNone(maybeTrack)
+        ? savedSong(saved, pointer)
+        : Option.none()
       return state === 'Teaser' || state === 'Gone'
         ? Option.none()
         : Option.some({
             src: Option.match(maybeTrack, {
-              onNone: () => songAudioUrl(pointer.origin, pointer.songId),
+              onNone: () =>
+                Option.match(maybeSaved, {
+                  onNone: () => songAudioUrl(pointer.origin, pointer.songId),
+                  onSome: ({ track }) => track.src,
+                }),
               onSome: track => audioUrl(pointer.origin, track),
             }),
             origin: pointer.origin,
             songId: pointer.songId,
-            title: pointerTitle(sites, pointer),
-            detail: pointerArtist(sites, pointer),
-            maybeDurationMs: Option.flatMap(
-              maybeTrack,
-              track => track.maybeDurationMs,
-            ),
+            title: pointerTitle(sites, pointer, saved),
+            detail: pointerArtist(sites, pointer, saved),
+            maybeDurationMs: Option.match(maybeTrack, {
+              onSome: track => track.maybeDurationMs,
+              onNone: () =>
+                Option.flatMap(
+                  maybeSaved,
+                  ({ track }) => track.maybeDurationMs,
+                ),
+            }),
           })
     }),
   )

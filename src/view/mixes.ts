@@ -5,12 +5,14 @@ import { Array, Option, Result } from 'effect'
 import { Html, HtmlBuilder } from 'foldkit/html'
 
 import {
+  type SavedSongs,
   type SongPointer,
   libraryPointers,
   mixPointers,
   pointerArtist,
   pointerState,
   pointerTitle,
+  savedSongs,
 } from '../derive'
 import { formatDate, plural } from '../format'
 import { Message } from '../message'
@@ -190,13 +192,14 @@ export const mixesView = (model: Model, h: H): Html => {
 
 const entryRow = (
   model: Model,
+  saved: SavedSongs,
   pointer: SongPointer,
   index: number,
   count: number,
   h: H,
 ): Html => {
   const state = pointerState(model.sites, pointer)
-  const title = pointerTitle(model.sites, pointer)
+  const title = pointerTitle(model.sites, pointer, saved)
   return h.keyed('li')(
     `${index} ${pointer.origin} ${pointer.songId}`,
     [h.Class('flex items-center gap-1 py-1.5')],
@@ -212,7 +215,7 @@ const entryRow = (
           h.p(
             [h.Class('truncate text-xs text-ink-soft')],
             [
-              `${pointerArtist(model.sites, pointer)}${
+              `${pointerArtist(model.sites, pointer, saved)}${
                 state === 'Teaser'
                   ? ' · coming soon'
                   : state === 'Gone'
@@ -265,6 +268,7 @@ export const mixEditorView = (
   h: H,
 ): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
+  const saved = savedSongs(model.downloads)
   const inMix = (origin: string, songId: string) =>
     Array.some(
       draft.entries,
@@ -336,7 +340,7 @@ export const mixEditorView = (
           h.ol(
             [h.Class('panel divide-y divide-paper-dark/70 px-3')],
             Array.map(mixPointers({ ...draft, entries }), (pointer, index) =>
-              entryRow(model, pointer, index, entries.length, h),
+              entryRow(model, saved, pointer, index, entries.length, h),
             ),
           ),
       }),
@@ -380,11 +384,11 @@ export const mixEditorView = (
                         [
                           h.span(
                             [h.Class('block truncate group-hover:text-signal')],
-                            [pointerTitle(model.sites, pointer)],
+                            [pointerTitle(model.sites, pointer, saved)],
                           ),
                           h.span(
                             [h.Class('block truncate text-xs text-ink-soft')],
-                            [pointerArtist(model.sites, pointer)],
+                            [pointerArtist(model.sites, pointer, saved)],
                           ),
                         ],
                       ),

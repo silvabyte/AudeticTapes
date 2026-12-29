@@ -7,13 +7,19 @@ import {
   exploreCardOrigins,
   exploreSites,
   inboxItems,
+  mixPointers,
+  pointerArtist,
+  pointerQueue,
+  pointerTitle,
+  savedSongs,
   takesToMarkSeen,
   unreadCount,
 } from './derive'
 import { Edit } from './edits'
-import { CardData, SiteData } from './model'
+import { CardData, Download, SiteData } from './model'
 import { shelfOf } from './shared/shelf'
 import { Tape, toRef } from './shared/tapeRef'
+import { songAudioUrl } from './site'
 import {
   DAY,
   NOW,
@@ -354,5 +360,91 @@ describe('evolution in the inbox', () => {
       [`${wrens}/api/takes/take-1/audio`, 'Song undertow · TK 01'],
       [`${wrens}/api/takes/take-4/audio`, 'Song undertow · TK 04'],
     ])
+  })
+})
+
+describe('songs saved on this device', () => {
+  const takeSrc = `${wrens}/api/takes/take-a/audio`
+  const savedTrack = {
+    src: takeSrc,
+    origin: wrens,
+    songId: 'a',
+    title: 'Song a',
+    detail: 'Wrens',
+    maybeDurationMs: Option.some(180_000),
+  }
+  const savedMix = Download.Saved({
+    title: 'Road trip',
+    artist: 'Mat',
+    tracks: [savedTrack],
+    bytes: 1000,
+    savedAt: NOW,
+  })
+  const mixPointersOf = mixPointers({
+    title: 'Road trip',
+    curator: 'Mat',
+    passedBy: [],
+    entries: [
+      { site: wrens, song: 'a' },
+      { site: moth, song: 'z' },
+    ],
+  })
+  const [pointerA, pointerZ] = mixPointersOf
+
+  test('a mix saved offline plays its saved copies when the sites can’t be read', () => {
+    const saved = savedSongs({ 'mix:abc': savedMix })
+    const queue = pointerQueue({}, mixPointersOf, saved)
+    expect(queue.map(track => [track.src, track.title, track.detail])).toEqual([
+      [takeSrc, 'Song a', 'Wrens'],
+      [songAudioUrl(moth, 'z'), 'Song', 'moth.example'],
+    ])
+    expect(queue[0]?.maybeDurationMs).toEqual(Option.some(180_000))
+  })
+
+  test('a loaded catalog still decides what plays', () => {
+    const saved = savedSongs({ 'mix:abc': savedMix })
+    const wrensSite = site(wrens, 'Wrens', [], [track('a', Option.none())])
+    const queue = pointerQueue(sitesOf(wrensSite), mixPointersOf, saved)
+    expect(queue[0]?.src).toBe(takeSrc)
+    expect(queue[0]?.title).toBe('Song a')
+  })
+
+  test('an artist’s saved tape names its songs and artist for the Library', () => {
+    const saved = savedSongs({
+      [`${wrens}/album/tidelines`]: Download.Saved({
+        title: 'Tidelines',
+        artist: 'Wrens',
+        tracks: [{ ...savedTrack, detail: 'Wrens · Tidelines' }],
+        bytes: 1000,
+        savedAt: NOW,
+      }),
+    })
+    if (pointerA === undefined || pointerZ === undefined) {
+      throw new Error('expected two pointers')
+    }
+    expect(pointerTitle({}, pointerA, saved)).toBe('Song a')
+    expect(pointerArtist({}, pointerA, saved)).toBe('Wrens')
+    expect(pointerArtist({}, pointerZ, saved)).toBe('moth.example')
+  })
+
+  test('unfinished saves and Evolution takes don’t stand in for a song', () => {
+    const saved = savedSongs({
+      'mix:abc': Download.Failed({
+        title: 'Road trip',
+        artist: 'Mat',
+        tracks: [savedTrack],
+        done: 0,
+        bytes: 0,
+        reason: 'offline',
+      }),
+      [`${wrens}/evolution/a`]: Download.Saved({
+        title: 'Song a',
+        artist: 'Wrens',
+        tracks: [{ ...savedTrack, src: `${wrens}/api/takes/tk-01/audio` }],
+        bytes: 1000,
+        savedAt: NOW,
+      }),
+    })
+    expect(saved).toEqual({})
   })
 })
