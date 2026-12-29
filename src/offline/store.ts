@@ -16,6 +16,7 @@
 import { Array, Option, Schema } from 'effect'
 
 import { TapesAudio, hasNativeAudio } from '../audio/plugin'
+import { connectTo } from '../idb'
 import { type Track } from '../track'
 
 // MODEL
@@ -86,42 +87,22 @@ const DATABASE_NAME = 'audetic-tapes-offline'
 const AUDIO_STORE = 'audio'
 const TAPE_STORE = 'tapes'
 
-const request = <A>(make: () => IDBRequest<A>): Promise<A> =>
-  new Promise((resolve, reject) => {
-    const pending = make()
-    pending.onsuccess = () => resolve(pending.result)
-    pending.onerror = () => reject(pending.error)
-  })
+const transact = connectTo(DATABASE_NAME, [AUDIO_STORE, TAPE_STORE])
 
-const openDatabase = (): Promise<IDBDatabase> =>
-  new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      reject(new Error('This browser can’t keep songs offline.'))
-      return
-    }
-    const opening = indexedDB.open(DATABASE_NAME, 1)
-    opening.onupgradeneeded = () => {
-      opening.result.createObjectStore(AUDIO_STORE)
-      opening.result.createObjectStore(TAPE_STORE)
-    }
-    opening.onsuccess = () => resolve(opening.result)
-    opening.onerror = () => reject(opening.error)
-  })
-
-const database = { opening: Option.none<Promise<IDBDatabase>>() }
-
-const db = (): Promise<IDBDatabase> =>
-  Option.getOrElse(database.opening, () => {
-    const opening = openDatabase()
-    database.opening = Option.some(opening)
-    opening.catch(() => {
-      database.opening = Option.none()
-    })
-    return opening
-  })
-
-const store = (name: string, mode: IDBTransactionMode) =>
-  db().then(open => open.transaction(name, mode).objectStore(name))
+const read = <A>(
+  name: string,
+  make: (objects: IDBObjectStore) => IDBRequest<A>,
+): Promise<A> =>
+  transact(
+    name,
+    'readonly',
+    transaction =>
+      new Promise((resolve, reject) => {
+        const pending = make(transaction.objectStore(name))
+        pending.onsuccess = () => resolve(pending.result)
+        pending.onerror = () => reject(pending.error)
+      }),
+  )
 
 const OUT_OF_ROOM =
   'This device is out of room for saved songs. Remove a saved tape to make space.'
@@ -133,10 +114,11 @@ const write = (
   name: string,
   change: (objects: IDBObjectStore) => void,
 ): Promise<void> =>
-  db().then(
-    open =>
+  transact(
+    name,
+    'readwrite',
+    transaction =>
       new Promise((resolve, reject) => {
-        const transaction = open.transaction(name, 'readwrite')
         transaction.oncomplete = () => resolve()
         // NOTE: Every failure ends in abort, a failed request's included
         // (its error bubbles first, before transaction.error is set).
@@ -160,25 +142,54 @@ const savedUrls = new Set<string>()
 
 export const hasSavedCopy = (url: string): boolean => savedUrls.has(url)
 
-const learnSavedUrls = (): Promise<void> =>
-  store(AUDIO_STORE, 'readonly')
-    .then(audio => request(() => audio.getAllKeys()))
-    .then(keys =>
+// Resolves whether each URL's audio is still here. When that can't be
+// checked, the saved tape is taken at its word.
+type IsAudioHere = (url: string) => Promise<boolean>
+
+const learnSavedUrls = (): Promise<IsAudioHere> =>
+  read(AUDIO_STORE, audio => audio.getAllKeys()).then(
+    (keys): IsAudioHere => {
       keys.forEach(key => {
         if (typeof key === 'string') {
           savedUrls.add(key)
         }
-      }),
-    )
-    .catch(() => undefined)
+      })
+      return url => Promise.resolve(hasSavedCopy(url))
+    },
+    (): IsAudioHere => () => Promise.resolve(true),
+  )
+
+const isFileHere: IsAudioHere = url =>
+  TapesAudio.hasDownload({ url }).then(
+    ({ present }) => present,
+    () => true,
+  )
 
 // TAPES
 
-export const listTapes = (): Promise<ReadonlyArray<OfflineTape>> =>
-  Promise.all([
-    store(TAPE_STORE, 'readonly').then(tapes => request(() => tapes.getAll())),
-    hasNativeAudio() ? Promise.resolve() : learnSavedUrls(),
-  ]).then(([records]) => Array.getSomes(Array.map(records, decodeTape)))
+// The saved tapes. One whose audio is missing (a phone restored from a
+// backup gets the list but not the songs) counts as unfinished, so the fan
+// can save it again instead of finding out with no signal.
+export const listTapes = async (): Promise<ReadonlyArray<OfflineTape>> => {
+  const [records, isAudioHere] = await Promise.all([
+    read(TAPE_STORE, tapes => tapes.getAll()),
+    hasNativeAudio() ? isFileHere : learnSavedUrls(),
+  ])
+  return Promise.all(
+    Array.map(
+      Array.getSomes(Array.map(records, decodeTape)),
+      async (tape): Promise<OfflineTape> => {
+        const found = await Promise.all(
+          Array.map(tape.tracks, track => isAudioHere(track.src)),
+        )
+        return {
+          ...tape,
+          isComplete: tape.isComplete && !Array.contains(found, false),
+        }
+      },
+    ),
+  )
+}
 
 export const putTape = (tape: OfflineTape): Promise<void> =>
   write(TAPE_STORE, tapes => tapes.put(encodeTape(tape), tape.ref))
@@ -199,8 +210,12 @@ const isAudioRecord = (value: unknown): value is AudioRecord =>
   'blob' in value &&
   value.blob instanceof Blob
 
-const CORS_HINT =
-  'This artist’s site doesn’t let apps save its songs yet. It needs Audetic Takes v0.4 or later.'
+// NOTE: A browser doesn't say whether a request failed for want of a signal
+// or because the site is older than Open Doors (no CORS), so this covers both.
+const UNREACHABLE =
+  'Couldn’t reach the artist’s site. Check your connection and try again. Sites older than Audetic Takes v0.4 can’t be saved from.'
+const CONNECTION_LOST =
+  'The connection dropped. Check your connection and try again.'
 
 const fetchAudio = (url: string): Promise<Blob> =>
   fetch(url, {
@@ -210,7 +225,9 @@ const fetchAudio = (url: string): Promise<Blob> =>
   }).then(
     response =>
       response.ok
-        ? response.blob()
+        ? response.blob().catch(() => {
+            throw new Error(CONNECTION_LOST)
+          })
         : Promise.reject(
             new Error(
               response.status === 404 || response.status === 403
@@ -218,7 +235,7 @@ const fetchAudio = (url: string): Promise<Blob> =>
                 : `The artist’s site answered ${response.status}.`,
             ),
           ),
-    () => Promise.reject(new Error(CORS_HINT)),
+    () => Promise.reject(new Error(UNREACHABLE)),
   )
 
 const saveInDatabase = async (
@@ -255,13 +272,11 @@ export const removeAudio = (url: string): Promise<void> =>
 // player plays it through an object URL; the Android player reads its own
 // files and never asks.
 export const offlineBlob = (url: string): Promise<Option.Option<Blob>> =>
-  store(AUDIO_STORE, 'readonly')
-    .then(audio => request(() => audio.get(url)))
-    .then(
-      (record: unknown) =>
-        isAudioRecord(record) ? Option.some(record.blob) : Option.none(),
-      () => Option.none(),
-    )
+  read(AUDIO_STORE, audio => audio.get(url)).then(
+    (record: unknown) =>
+      isAudioRecord(record) ? Option.some(record.blob) : Option.none(),
+    () => Option.none(),
+  )
 
 // Asks the browser not to clear saved songs under storage pressure. A
 // refusal changes nothing: they stay until the browser needs the room.

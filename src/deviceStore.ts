@@ -6,6 +6,7 @@
 import { Data, Effect, Option } from 'effect'
 import { ManagedResource } from 'foldkit'
 
+import { connectTo } from './idb'
 import { encodeBytes } from './shared/base64url'
 import {
   type DeviceState,
@@ -22,25 +23,14 @@ const RECORD_KEY = 'state'
 
 export const newDeviceId = (): string => encodeBytes(randomBytes(16))
 
-const openDatabase = (): Promise<IDBDatabase> =>
-  new Promise((resolve, reject) => {
-    const request = indexedDB.open(DATABASE_NAME, 1)
-    request.onupgradeneeded = () => {
-      request.result.createObjectStore(STORE_NAME)
-    }
-    request.onsuccess = () => resolve(request.result)
-    request.onerror = () => reject(request.error)
-  })
-
 const readState = (record: unknown): Option.Option<DeviceState> =>
   typeof record === 'string' ? decodeDeviceState(record) : Option.none()
 
-const transact = (
-  database: IDBDatabase,
+const changeState = (
+  transaction: IDBTransaction,
   change: (state: DeviceState) => DeviceState,
 ): Promise<DeviceState> =>
   new Promise((resolve, reject) => {
-    const transaction = database.transaction(STORE_NAME, 'readwrite')
     const store = transaction.objectStore(STORE_NAME)
     const read = store.get(RECORD_KEY)
     const result = { state: freshDevice(newDeviceId()) }
@@ -57,17 +47,20 @@ const transact = (
     transaction.onabort = () => reject(transaction.error)
   })
 
-const indexedDbStore = (database: IDBDatabase): DeviceStore => ({
-  read: () => transact(database, state => state),
-  update: change => transact(database, change),
-})
-
-const openStore = (): Promise<DeviceStore> =>
-  typeof indexedDB === 'undefined'
-    ? Promise.resolve(memoryStore(freshDevice(newDeviceId())))
-    : openDatabase().then(indexedDbStore, () =>
-        memoryStore(freshDevice(newDeviceId())),
-      )
+const openStore = (): Promise<DeviceStore> => {
+  const transact = connectTo(DATABASE_NAME, [STORE_NAME])
+  const update = (change: (state: DeviceState) => DeviceState) =>
+    transact(STORE_NAME, 'readwrite', transaction =>
+      changeState(transaction, change),
+    )
+  const store: DeviceStore = { read: () => update(state => state), update }
+  // Only opens the database: a shelf that can't be read must say so, not be
+  // swapped for an empty one.
+  return transact(STORE_NAME, 'readonly', () => Promise.resolve()).then(
+    () => store,
+    () => memoryStore(freshDevice(newDeviceId())),
+  )
+}
 
 // RESOURCE: the root acquires the store once at boot; Commands get it here.
 
