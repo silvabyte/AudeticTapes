@@ -4,6 +4,9 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Runs a branch's checks by hand without a pull request. Release only
+  # follows CI runs from pushes to main, so this never releases.
+  workflow_dispatch:
 
 permissions:
   contents: read
