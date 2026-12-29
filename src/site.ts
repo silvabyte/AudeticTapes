@@ -1,5 +1,5 @@
 // An artist's Takes site, as Tapes reads it through Open Doors: the manifest
-// (name, neighbors) and the public catalog. Older sites without a manifest
+// (name, friends) and the public catalog. Older sites without a manifest
 // still work from their catalog alone. Everything here is public data the
 // artist's own page already shows.
 
@@ -11,6 +11,7 @@ import {
   type Track as WireTrack,
   catalogPath,
   decodeCatalog,
+  isPrivateNetworkUrl,
   manifestPath,
   siteName,
   songAudioPath,
@@ -18,6 +19,7 @@ import {
   takeAudioPath,
 } from '@audetic/open-doors'
 
+import { isPrivateTapes } from './appOrigin'
 import { isBlocked } from './blocklist'
 import { EvolutionTake, readCatalogEvolution } from './evolution'
 import { normalizeOrigin } from './shared/origin'
@@ -44,17 +46,17 @@ export const SiteAlbum = Schema.Struct({
 })
 export type SiteAlbum = typeof SiteAlbum.Type
 
-export const Neighbor = Schema.Struct({
+export const Friend = Schema.Struct({
   origin: Schema.String,
   name: Schema.String,
 })
-export type Neighbor = typeof Neighbor.Type
+export type Friend = typeof Friend.Type
 
 export const Site = Schema.Struct({
   origin: Schema.String,
   name: Schema.String,
   tagline: Schema.String,
-  neighbors: Schema.Array(Neighbor),
+  friends: Schema.Array(Friend),
   evolution: Schema.Boolean,
   maybeSoftwareVersion: Schema.Option(Schema.String),
   albums: Schema.Array(SiteAlbum),
@@ -94,7 +96,7 @@ export const SiteCard = Schema.Struct({
   name: Schema.String,
   tagline: Schema.String,
   maybeCatalogUrl: Schema.Option(Schema.String),
-  neighbors: Schema.Array(Neighbor),
+  friends: Schema.Array(Friend),
   evolution: Schema.Boolean,
   maybeSoftwareVersion: Schema.Option(Schema.String),
 })
@@ -110,12 +112,16 @@ const text = (value: unknown): Option.Option<string> =>
 
 const hostOf = (origin: string): string => origin.replace(/^https?:\/\//, '')
 
-// NOTE: A site's neighbors are other sites, named by origin. Entries Tapes
+// NOTE: A site's friends are other sites, named by origin. Entries Tapes
 // can't read, and the site listing itself, are skipped; duplicates count once.
-const readNeighbors = (
+// Friends on loopback or a private network are skipped too, so a hostile
+// list can't make the fan's device fetch addresses on their own network.
+// Only a Tapes that runs on such a host itself (local dev) keeps them.
+const readFriends = (
   origin: string,
   value: unknown,
-): ReadonlyArray<Neighbor> => {
+  privateHostsAllowed: boolean,
+): ReadonlyArray<Friend> => {
   const entries: ReadonlyArray<unknown> = globalThis.Array.isArray(value)
     ? value
     : []
@@ -126,13 +132,15 @@ const readNeighbors = (
           ? Option.map(
               Option.filter(
                 Option.flatMap(text(entry['origin']), normalizeOrigin),
-                neighborOrigin => neighborOrigin !== origin,
+                friendOrigin =>
+                  friendOrigin !== origin &&
+                  (privateHostsAllowed || !isPrivateNetworkUrl(friendOrigin)),
               ),
-              neighborOrigin => ({
-                origin: neighborOrigin,
+              friendOrigin => ({
+                origin: friendOrigin,
                 name: siteName(
                   Option.getOrElse(text(entry['name']), () => ''),
-                  hostOf(neighborOrigin),
+                  hostOf(friendOrigin),
                 ),
               }),
             )
@@ -144,8 +152,8 @@ const readNeighbors = (
 }
 
 // NOTE: The contract's schemas check Takes v0.5's `evolution` (per track) and
-// `neighbors` strictly. Tapes reads those leniently itself (readCatalogEvolution,
-// the manifest's neighbors), so they're dropped before the strict decode: one
+// `friends` strictly. Tapes reads those leniently itself (readCatalogEvolution,
+// the manifest's friends), so they're dropped before the strict decode: one
 // malformed take must cost that take, not the whole site.
 const omit = (
   record: Readonly<Record<string, unknown>>,
@@ -169,7 +177,7 @@ export const withoutLenientFields = (json: unknown): unknown => {
   }
   const albums = json['albums']
   return {
-    ...omit(json, ['neighbors']),
+    ...omit(json, ['friends']),
     albums: globalThis.Array.isArray(albums)
       ? albums.map(entry =>
           isRecord(entry)
@@ -184,6 +192,7 @@ export const withoutLenientFields = (json: unknown): unknown => {
 export const readCard = (
   origin: string,
   json: unknown,
+  privateHostsAllowed = false,
 ): Option.Option<SiteCard> => {
   if (!isRecord(json)) {
     return Option.none()
@@ -199,7 +208,7 @@ export const readCard = (
     name: siteName(name, hostOf(origin)),
     tagline: Option.getOrElse(text(json['tagline']), () => ''),
     maybeCatalogUrl: text(json['catalog']),
-    neighbors: readNeighbors(origin, json['neighbors']),
+    friends: readFriends(origin, json['friends'], privateHostsAllowed),
     evolution: json['evolution'] === true,
     maybeSoftwareVersion: text(software['version']),
   }))
@@ -217,9 +226,9 @@ export const toSite = (
     onSome: card => card.name,
   }),
   tagline: catalog.profile.tagline,
-  neighbors: Option.match(maybeCard, {
+  friends: Option.match(maybeCard, {
     onNone: () => [],
-    onSome: card => card.neighbors,
+    onSome: card => card.friends,
   }),
   evolution:
     Option.exists(maybeCard, card => card.evolution) || evolutions.size > 0,
@@ -269,16 +278,14 @@ const getJson = (url: string) =>
     }),
   )
 
-// A site's card, from its manifest alone: what Explore reads for each site
-// on the webring, without pulling every neighbor's whole catalog.
 // A site's card for Explore: its manifest, or for a site older than Open
 // Doors v0.4 (no manifest) its catalog, read leniently like any other. A
-// site read from its catalog lists no neighbors, so the walk stops there.
+// site read from its catalog lists no friends, so the walk stops there.
 export const loadCard = (origin: string): Effect.Effect<SiteCard, string> =>
   isBlocked(origin)
     ? Effect.fail('Tapes doesn’t open this site.')
     : getJson(`${origin}${manifestPath}`).pipe(
-        Effect.map(json => readCard(origin, json)),
+        Effect.map(json => readCard(origin, json, isPrivateTapes)),
         // NOTE: Only a site that answered without a manifest gets its
         // catalog read; one that doesn't answer isn't asked twice.
         Effect.catch(error =>
@@ -303,7 +310,7 @@ export const loadCard = (origin: string): Effect.Effect<SiteCard, string> =>
 
 const readManifest = (origin: string) =>
   getJson(`${origin}${manifestPath}`).pipe(
-    Effect.map(json => readCard(origin, json)),
+    Effect.map(json => readCard(origin, json, isPrivateTapes)),
     Effect.orElseSucceed(() => Option.none<SiteCard>()),
   )
 
@@ -347,7 +354,7 @@ export const cardOfSite = (site: Site): SiteCard => ({
   name: site.name,
   tagline: site.tagline,
   maybeCatalogUrl: Option.none(),
-  neighbors: site.neighbors,
+  friends: site.friends,
   evolution: site.evolution,
   maybeSoftwareVersion: site.maybeSoftwareVersion,
 })

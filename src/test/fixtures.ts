@@ -35,13 +35,13 @@ export const track = (
 export const site = (
   origin: string,
   name: string,
-  neighbors: ReadonlyArray<{ origin: string; name: string }>,
+  friends: ReadonlyArray<{ origin: string; name: string }>,
   singles: ReadonlyArray<SiteTrack> = [],
 ): Site => ({
   origin,
   name,
   tagline: '',
-  neighbors,
+  friends,
   evolution: false,
   maybeSoftwareVersion: Option.some('0.4.0'),
   albums: [],

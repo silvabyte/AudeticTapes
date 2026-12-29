@@ -464,7 +464,7 @@ export const unreadCount = (shelf: Shelf, sites: Sites): number =>
   Array.length(Array.filter(inboxItems(shelf, sites), item => item.isUnread))
 
 // EXPLORE: walk the webring two hops from the artists a fan follows, on the
-// device. No index server; each site lists its own neighbors in its
+// device. No index server; each site lists its own friends in its
 // manifest, and Tapes reads those manifests (cards) one hop at a time.
 
 export type ExploreStatus = 'Reading' | 'Ok' | 'Unreachable'
@@ -485,11 +485,11 @@ export const MAX_EXPLORE_SITES = 40
 const loadedCard = (cards: Cards, origin: string): Option.Option<SiteCard> =>
   Option.flatMap(Record.get(cards, origin), AsyncData.getData)
 
-const neighborsOf = (sites: Sites, cards: Cards, origin: string) =>
+const friendsOf = (sites: Sites, cards: Cards, origin: string) =>
   Option.getOrElse(
     Option.orElse(
-      Option.map(loadedSite(sites, origin), site => site.neighbors),
-      () => Option.map(loadedCard(cards, origin), card => card.neighbors),
+      Option.map(loadedSite(sites, origin), site => site.friends),
+      () => Option.map(loadedCard(cards, origin), card => card.friends),
     ),
     () => [],
   )
@@ -500,10 +500,7 @@ const listsOrigin = (
   from: string,
   to: string,
 ): boolean =>
-  Array.some(
-    neighborsOf(sites, cards, from),
-    neighbor => neighbor.origin === to,
-  )
+  Array.some(friendsOf(sites, cards, from), friend => friend.origin === to)
 
 const statusOf = (sites: Sites, cards: Cards, origin: string): ExploreStatus =>
   Option.isSome(loadedSite(sites, origin)) ||
@@ -530,19 +527,19 @@ export const exploreSites = (
     hop: 1 | 2,
   ): ReadonlyArray<ExploreSite> => {
     const found = Array.flatMap(from, origin =>
-      Array.map(neighborsOf(sites, cards, origin), neighbor => ({
-        neighbor,
+      Array.map(friendsOf(sites, cards, origin), friend => ({
+        friend,
         via: origin,
       })),
     )
     const fresh = Array.filter(
       found,
-      ({ neighbor }) => !HashSet.has(seen, neighbor.origin),
+      ({ friend }) => !HashSet.has(seen, friend.origin),
     )
-    const grouped = Array.groupBy(fresh, ({ neighbor }) => neighbor.origin)
+    const grouped = Array.groupBy(fresh, ({ friend }) => friend.origin)
     return Array.map(Record.values(grouped), group => {
       const [first] = group
-      const origin = first.neighbor.origin
+      const origin = first.friend.origin
       const via = Array.dedupe(Array.map(group, ({ via: from }) => from))
       const maybeCard = Option.orElse(loadedCard(cards, origin), () =>
         Option.map(loadedSite(sites, origin), site => ({
@@ -553,7 +550,7 @@ export const exploreSites = (
       return {
         origin,
         name: Option.match(maybeCard, {
-          onNone: () => first.neighbor.name,
+          onNone: () => first.friend.name,
           onSome: card => card.name,
         }),
         tagline: Option.match(maybeCard, {
@@ -613,7 +610,7 @@ export const exploreCardOrigins = (
   cards: Cards,
 ): ReadonlyArray<string> =>
   // NOTE: A site whose catalog is loading or loaded already gives its name
-  // and neighbors. One that failed still needs its card, or its row would
+  // and friends. One that failed still needs its card, or its row would
   // stay "Reading" for good.
   Array.filter(
     Array.map(exploreSites(shelf, sites, cards), site => site.origin),

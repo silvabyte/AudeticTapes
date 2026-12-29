@@ -343,26 +343,26 @@ const siteBody = (
             ],
           )
         : h.empty,
-      Array.match(site.neighbors, {
+      Array.match(site.friends, {
         onEmpty: () => h.empty,
-        onNonEmpty: neighbors =>
+        onNonEmpty: friends =>
           h.section(
             [],
             [
-              sectionTitle('Neighbors', h),
+              sectionTitle('Friends', h),
               h.ul(
                 [h.Class('flex flex-wrap gap-2')],
-                Array.map(neighbors, neighbor =>
+                Array.map(friends, friend =>
                   h.keyed('li')(
-                    neighbor.origin,
+                    friend.origin,
                     [],
                     [
                       h.a(
                         [
-                          h.Href(siteHref(neighbor.origin)),
+                          h.Href(siteHref(friend.origin)),
                           h.Class('chip text-ink hover:text-signal'),
                         ],
-                        [neighbor.name],
+                        [friend.name],
                       ),
                     ],
                   ),

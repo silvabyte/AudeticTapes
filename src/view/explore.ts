@@ -1,5 +1,5 @@
 // Explore: the webring, two hops out from the artists a fan follows. Each
-// Takes site lists its own neighbors; Tapes walks them on the device.
+// Takes site lists its own friends; Tapes walks them on the device.
 
 import { Array, Option, Record } from 'effect'
 import { AsyncData } from 'foldkit'
@@ -57,7 +57,7 @@ const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
                 ? h.span(
                     [
                       h.Class('chip shrink-0 text-go'),
-                      h.Title('They list each other as neighbors'),
+                      h.Title('They list each other as friends'),
                     ],
                     ['⇄ Mutual'],
                   )
@@ -85,7 +85,7 @@ const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
               [
                 h.Class('label px-2'),
                 h.Title(
-                  'Listed as a neighbor, but it isn’t answering as an Audetic Takes site right now.',
+                  'Listed as a friend, but it isn’t answering as an Audetic Takes site right now.',
                 ),
               ],
               ['Can’t reach'],
@@ -146,7 +146,7 @@ export const exploreView = (model: Model, h: H): Html => {
           h.p(
             [h.Class('mt-1 text-lg text-deck-ink')],
             [
-              `${plural(sites.length, 'neighbor', 'neighbors')}${
+              `${plural(sites.length, 'friend', 'friends')}${
                 reading > 0 ? ` · reading ${reading}…` : ''
               }`,
             ],
@@ -167,8 +167,8 @@ export const exploreView = (model: Model, h: H): Html => {
             [
               Array.isReadonlyArrayNonEmpty(shelf.following)
                 ? emptyView(
-                    'No neighbors listed yet',
-                    'None of the artists you follow list neighbors yet. Sites on Audetic Takes v0.5 and later can name the artists they love; they show up here.',
+                    'No friends listed yet',
+                    'None of the artists you follow list friends yet. Sites on Audetic Takes v0.5 and later can name the artists they love; they show up here.',
                     h,
                   )
                 : emptyView(
@@ -186,7 +186,7 @@ export const exploreView = (model: Model, h: H): Html => {
           h.div(
             [],
             [
-              hopSection(model, 'Neighbors of who you follow', hopOne, h),
+              hopSection(model, 'Friends of who you follow', hopOne, h),
               hopSection(model, 'Two hops out', hopTwo, h),
             ],
           ),

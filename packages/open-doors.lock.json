@@ -2,7 +2,6 @@
   "repository": "https://github.com/silvabyte/AudeticTakes",
   "path": "packages/open-doors",
   "ref": "evolution-neighbors",
-  "commit": "087c394e735345588c4c81a628b1eebb0a41df5c",
-  "sha256": "c94fc5071e27e410c4ec4fe07097fd70f7221b3a714c5417e52a76b12bb1cce5",
-  "note": "Vendored from the evolution-neighbors branch (Takes v0.5.0 Open Doors: Evolution and Neighbors), not yet merged to main upstream. Re-sync from main once it lands."
+  "commit": "3f0a3603c2bf70344ca0aff818136516ebd57cbe",
+  "sha256": "47877e85517d88b47712eff3b4cad67df8f7856afb7467bb654ceb97151616c6"
 }

@@ -78,7 +78,7 @@ describe('inbox', () => {
 })
 
 describe('explore', () => {
-  test('walks two hops out, skips who you follow and flags mutual neighbors', () => {
+  test('walks two hops out, skips who you follow and flags mutual friends', () => {
     const shelf = shelfOf(followOps([{ origin: wrens, name: 'Wrens' }]))
     const sites = sitesOf(
       site(wrens, 'Wrens', [{ origin: moth, name: 'Moth' }]),
@@ -99,7 +99,7 @@ describe('explore', () => {
     ])
   })
 
-  test('is empty when nobody lists neighbors', () => {
+  test('is empty when nobody lists friends', () => {
     const shelf = shelfOf(followOps([{ origin: wrens, name: 'Wrens' }]))
     expect(exploreSites(shelf, sitesOf(site(wrens, 'Wrens', [])), {})).toEqual(
       [],
@@ -110,7 +110,7 @@ describe('explore', () => {
 const cardOf = (
   origin: string,
   name: string,
-  neighbors: ReadonlyArray<{ origin: string; name: string }>,
+  friends: ReadonlyArray<{ origin: string; name: string }>,
 ): CardData =>
   CardData.Success({
     data: {
@@ -118,7 +118,7 @@ const cardOf = (
       name,
       tagline: `${name} tagline`,
       maybeCatalogUrl: Option.none(),
-      neighbors,
+      friends,
       evolution: false,
       maybeSoftwareVersion: Option.some('0.5.0'),
     },
@@ -189,7 +189,7 @@ describe('explore, from manifests alone', () => {
     expect(exploreCardOrigins(shelf, sites, cards)).not.toContain(crow)
   })
 
-  test('a neighbor that can’t be reached is listed last and not walked', () => {
+  test('a friend that can’t be reached is listed last and not walked', () => {
     const many = sitesOf(
       site(wrens, 'Wrens', [
         { origin: moth, name: 'Moth' },
@@ -211,7 +211,7 @@ describe('explore, from manifests alone', () => {
     ])
   })
 
-  test('a neighbor whose catalog failed still gets its card read', () => {
+  test('a friend whose catalog failed still gets its card read', () => {
     const withFailure = {
       ...sites,
       [moth]: SiteData.Failure({ error: 'catalog broke' }),
@@ -223,11 +223,11 @@ describe('explore, from manifests alone', () => {
   })
 
   test('never lists more than the cap', () => {
-    const neighbors = Array.from({ length: 60 }, (_, index) => ({
+    const friends = Array.from({ length: 60 }, (_, index) => ({
       origin: `https://n${index}.example`,
       name: `N${index}`,
     }))
-    const crowded = sitesOf(site(wrens, 'Wrens', neighbors))
+    const crowded = sitesOf(site(wrens, 'Wrens', friends))
     expect(exploreSites(shelf, crowded, {}).length).toBe(MAX_EXPLORE_SITES)
   })
 })

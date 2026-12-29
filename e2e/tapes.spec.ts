@@ -1,5 +1,5 @@
 // Smoke tests for the fan's main paths, against the fake Takes sites in
-// scripts/fake-takes.ts: The Wrens (:8701, an Evolution song, neighbors
+// scripts/fake-takes.ts: The Wrens (:8701, an Evolution song, friends
 // Moth Choir), Moth Choir (:8702) and Lark & Low (:8703, two hops out).
 
 import { type Page, type Route, expect, test } from '@playwright/test'

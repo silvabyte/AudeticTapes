@@ -1,6 +1,6 @@
 // A small Audetic Takes network on this computer, for trying Tapes without
 // real artists: three sites that speak Open Doors as Takes v0.5 does, with
-// Neighbors (a mutual pair and a second hop) and an Evolution tape.
+// Friends (a mutual pair and a second hop) and an Evolution tape.
 //
 //   bun scripts/fake-takes.ts            # serves on ports 8701-8703
 //
@@ -41,7 +41,7 @@ interface FakeSite {
   readonly port: number
   readonly name: string
   readonly tagline: string
-  readonly neighbors: ReadonlyArray<number>
+  readonly friends: ReadonlyArray<number>
   readonly album: { readonly id: string; readonly title: string }
   readonly songs: ReadonlyArray<Song>
 }
@@ -70,7 +70,7 @@ const SITES: ReadonlyArray<FakeSite> = [
     port: 8701,
     name: 'The Wrens',
     tagline: 'Songs from the harbour',
-    neighbors: [8702],
+    friends: [8702],
     album: { id: 'tidelines', title: 'Tidelines' },
     songs: [
       {
@@ -105,7 +105,7 @@ const SITES: ReadonlyArray<FakeSite> = [
     port: 8702,
     name: 'Moth Choir',
     tagline: 'Night music for small rooms',
-    neighbors: [8701, 8703],
+    friends: [8701, 8703],
     album: { id: 'lanterns', title: 'Lanterns' },
     songs: [
       {
@@ -121,7 +121,7 @@ const SITES: ReadonlyArray<FakeSite> = [
     port: 8703,
     name: 'Lark & Low',
     tagline: 'Two voices, one porch',
-    neighbors: [8702],
+    friends: [8702],
     album: { id: 'porch', title: 'Porch Songs' },
     songs: [
       {
@@ -221,9 +221,9 @@ const manifest = (site: FakeSite) => ({
   url: originOf(site.port),
   catalog: `${originOf(site.port)}/api/catalog`,
   feed: `${originOf(site.port)}/feed.xml`,
-  neighbors: site.neighbors.map(port => ({
+  friends: site.friends.map(port => ({
     origin: originOf(port),
-    name: SITES.find(other => other.port === port)?.name ?? 'A neighbor',
+    name: SITES.find(other => other.port === port)?.name ?? 'A friend',
   })),
   evolution: site.songs.some(song => song.evolution.length > 0),
   software: { name: 'audetic-takes', version: '0.5.0' },

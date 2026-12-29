@@ -52,7 +52,7 @@ describe('app', () => {
     )
   })
 
-  test('Explore offers to follow a neighbor of someone you follow', () => {
+  test('Explore offers to follow a friend of someone you follow', () => {
     scene(
       { update, view },
       given(

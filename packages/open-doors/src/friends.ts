@@ -1,4 +1,4 @@
-// Neighbors: the webring. Each site's manifest lists the other Audetic sites
+// Friends: the webring. Each site's manifest lists the other Audetic sites
 // its artist links to, in the artist's order. There is no central registry:
 // a reader discovers sites by walking these lists from the ones it already
 // knows, as Audetic Tapes' Explore does from the artists a fan follows.
@@ -7,13 +7,13 @@ import { Array, Effect, Exit, Option, Schema } from 'effect'
 
 import { type Manifest } from './manifest'
 
-export const Neighbor = Schema.Struct({
-  // The neighbor's origin, such as https://mara.band.
+export const Friend = Schema.Struct({
+  // The friend's origin, such as https://mara.band.
   origin: Schema.String,
-  // The name the neighbor's own manifest gave when the artist added it.
+  // The name the friend's own manifest gave when the artist added it.
   name: Schema.String,
 })
-export type Neighbor = typeof Neighbor.Type
+export type Friend = typeof Friend.Type
 
 // The origin a person most likely means by what they typed or pasted: a bare
 // host (`mara.band`), a site link or a song link. Only http(s), and never a
@@ -35,6 +35,102 @@ export const normalizeOrigin = (input: string): Option.Option<string> => {
   return isWeb && !hasCredentials && url.hostname !== ''
     ? Option.some(url.origin)
     : Option.none()
+}
+
+// PRIVATE NETWORKS
+
+// Names that only mean something on one machine or one local network.
+const LOCAL_NAME_SUFFIXES = [
+  '.localhost',
+  '.local',
+  '.internal',
+  '.lan',
+  '.home.arpa',
+]
+
+const ipv4Bytes = (host: string): Option.Option<ReadonlyArray<number>> => {
+  const parts = host.split('.')
+  return parts.length === 4 && parts.every(part => /^\d{1,3}$/.test(part))
+    ? Option.some(parts.map(Number))
+    : Option.none()
+}
+
+const isPrivateIpv4 = ([a = 0, b = 0]: ReadonlyArray<number>): boolean =>
+  a === 0 || // "this network"
+  a === 10 ||
+  a === 127 || // loopback
+  (a === 100 && b >= 64 && b <= 127) || // carrier-grade NAT
+  (a === 169 && b === 254) || // link-local
+  (a === 172 && b >= 16 && b <= 31) ||
+  (a === 192 && b === 168) ||
+  (a === 198 && (b === 18 || b === 19)) || // benchmarking
+  a >= 224 // multicast and reserved
+
+// The eight 16-bit groups of an IPv6 address as URL serializes it (no
+// brackets, lowercase, at most one `::`, no dotted IPv4 tail).
+const ipv6Groups = (host: string): Option.Option<ReadonlyArray<number>> => {
+  const [head = '', tail, ...rest] = host.split('::')
+  if (rest.length > 0) {
+    return Option.none()
+  }
+  const groupsOf = (part: string) =>
+    part === '' ? [] : part.split(':').map(group => parseInt(group, 16))
+  const left = groupsOf(head)
+  const right = tail === undefined ? [] : groupsOf(tail)
+  const zeros = 8 - left.length - right.length
+  return zeros < 0 || (tail === undefined && zeros !== 0)
+    ? Option.none()
+    : Option.some([...left, ...globalThis.Array(zeros).fill(0), ...right])
+}
+
+const isPrivateIpv6 = (groups: ReadonlyArray<number>): boolean => {
+  const [first = 0] = groups
+  const embeddedIpv4 = [
+    (groups[6] ?? 0) >> 8,
+    (groups[6] ?? 0) & 0xff,
+    (groups[7] ?? 0) >> 8,
+    (groups[7] ?? 0) & 0xff,
+  ]
+  const firstSixZero = groups.slice(0, 6).every(group => group === 0)
+  const mapped =
+    groups.slice(0, 5).every(group => group === 0) && groups[5] === 0xffff
+  const nat64 =
+    first === 0x64 &&
+    groups[1] === 0xff9b &&
+    groups.slice(2, 6).every(group => group === 0)
+  return (
+    firstSixZero || // ::, ::1 and IPv4-compatible addresses
+    (first & 0xfe00) === 0xfc00 || // unique local
+    (first & 0xffc0) === 0xfe80 || // link-local
+    (first & 0xff00) === 0xff00 || // multicast
+    ((mapped || nat64) && isPrivateIpv4(embeddedIpv4))
+  )
+}
+
+// Whether `url` (an origin or any http(s) URL) points at this machine or a
+// private network: localhost, a loopback, private or link-local IP address,
+// a one-word intranet name, or a local-only name such as nas.local. Only the
+// address as written is checked; a public name can still resolve to a
+// private address. A URL that doesn't parse counts as private, so callers
+// that refuse private addresses refuse it too.
+export const isPrivateNetworkUrl = (url: string): boolean => {
+  if (!URL.canParse(url)) {
+    return true
+  }
+  const host = new URL(url).hostname.toLowerCase().replace(/\.$/, '')
+  if (host.startsWith('[')) {
+    return Option.match(ipv6Groups(host.slice(1, -1)), {
+      onNone: () => true,
+      onSome: isPrivateIpv6,
+    })
+  }
+  return Option.match(ipv4Bytes(host), {
+    onSome: isPrivateIpv4,
+    onNone: () =>
+      host === 'localhost' ||
+      !host.includes('.') ||
+      LOCAL_NAME_SUFFIXES.some(suffix => host.endsWith(suffix)),
+  })
 }
 
 export const MAX_SITE_NAME_LENGTH = 100
@@ -64,11 +160,9 @@ const sameOrigin = (left: string, right: string): boolean => {
   )
 }
 
-// Whether `manifest` lists `origin` among its neighbors.
-export const listsNeighbor = (manifest: Manifest, origin: string): boolean =>
-  Array.some(manifest.neighbors, neighbor =>
-    sameOrigin(neighbor.origin, origin),
-  )
+// Whether `manifest` lists `origin` among its friends.
+export const listsFriend = (manifest: Manifest, origin: string): boolean =>
+  Array.some(manifest.friends, friend => sameOrigin(friend.origin, origin))
 
 // WALKING THE RING
 
@@ -77,7 +171,7 @@ export interface ExploredSite {
   // From the site's own manifest when it was read, otherwise the name the
   // first site that lists it gave.
   readonly name: string
-  // 0 for a starting site, 1 for its neighbors, 2 for theirs.
+  // 0 for a starting site, 1 for its friends, 2 for theirs.
   readonly hops: number
   // The sites that were read and list this one, in the order they were found.
   readonly listedBy: ReadonlyArray<string>
@@ -120,7 +214,7 @@ interface Found {
 // so a walk costs each artist at most one request. A site that can't be read
 // stays in the result (it may be down for a moment) and is named in
 // `unreachable`.
-export const walkNeighbors = <E, R>(
+export const walkFriends = <E, R>(
   options: WalkOptions<E, R>,
 ): Effect.Effect<Exploration, never, R> =>
   Effect.gen(function* () {
@@ -202,14 +296,14 @@ export const walkNeighbors = <E, R>(
           if (site.hops >= maxHops) {
             continue
           }
-          for (const neighbor of manifest.neighbors) {
-            const maybeOrigin = normalizeOrigin(neighbor.origin)
+          for (const friend of manifest.friends) {
+            const maybeOrigin = normalizeOrigin(friend.origin)
             if (Option.isNone(maybeOrigin)) {
               continue
             }
             const discovered = discover(
               maybeOrigin.value,
-              siteName(neighbor.name, maybeOrigin.value),
+              siteName(friend.name, maybeOrigin.value),
               site.hops + 1,
               Option.some(site.origin),
             )
@@ -237,9 +331,7 @@ export const walkNeighbors = <E, R>(
       mutualWith: Option.match(site.maybeManifest, {
         onNone: () => [],
         onSome: manifest =>
-          Array.filter(site.listedBy, lister =>
-            listsNeighbor(manifest, lister),
-          ),
+          Array.filter(site.listedBy, lister => listsFriend(manifest, lister)),
       }),
       maybeManifest: site.maybeManifest,
     }))

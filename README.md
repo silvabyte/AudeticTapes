@@ -13,7 +13,7 @@ Every artist on Audetic Takes runs their own site, on their own Cloudflare accou
 | **Tapes**     | Albums and singles you collected, each a cassette with its own J-card: artist, title, track list, and a shell colour of its own. It still shows when a site is down. |
 | **Mixes**     | Mixtapes you made or were sent. They mix songs from any artists you like.                                                                                            |
 | **Inbox**     | What's new from the artists you follow: new releases, and teasers that just went live. Worked out on your device from their catalogs.                                |
-| **Explore**   | Artists list their neighbors (a webring). Explore walks two hops out from the artists you follow, on your device, with no central index.                             |
+| **Explore**   | Artists list their friends (a webring). Explore walks two hops out from the artists you follow, on your device, with no central index.                               |
 | **Evolution** | Some songs come with their earlier takes (Takes v0.5). Collect a song's Evolution tape to hear it grow, TK 01 to now, with the artist's liner notes.                 |
 | **Offline**   | Save any tape to your device to play it without a connection. Only when you ask, one tape at a time; remove it from the shelf's **On this device** panel.            |
 
@@ -57,7 +57,7 @@ Artists never see who follows them. An artist's own fan list (sign-ups on their 
   │  /api/catalog   (CORS)      │  public GETs │  Shelf = op log on the device    │
   │  /listen/:song/audio        │◀── audio ────│  player queue across sites       │
   │  /feed.xml                  │   direct     │                                  │
-  │  neighbors (webring)        │              │ Locker relay  /l/*  (D1)         │
+  │  friends (webring)          │              │ Locker relay  /l/*  (D1)         │
   └─────────────────────────────┘              │  ciphertext only, no accounts    │
                                                └──────────────────────────────────┘
                                                         ▲ encrypted op batches
@@ -92,7 +92,7 @@ bun install
 bun run dev        # app + relay at http://localhost:1337, no Cloudflare account needed
 ```
 
-`bun run dev` keeps its state on disk and serves everything from one local Worker, the same way production does. To try it with music, either run an Audetic Takes site locally, or `bun run dev:takes`, which serves three small fake Takes v0.5 sites (with Evolution and neighbors) on `http://localhost:8701`–`8703` (with `ffmpeg` installed their tones are WebM; without it, WAV). Paste an address into **Follow**.
+`bun run dev` keeps its state on disk and serves everything from one local Worker, the same way production does. To try it with music, either run an Audetic Takes site locally, or `bun run dev:takes`, which serves three small fake Takes v0.5 sites (with Evolution and friends) on `http://localhost:8701`–`8703` (with `ffmpeg` installed their tones are WebM; without it, WAV). Paste an address into **Follow**.
 
 The checks CI runs:
 

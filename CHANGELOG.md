@@ -18,6 +18,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - Explore reads only each artist's front page (their Open Doors manifest) to walk the webring, so it opens faster and asks less of every artist's site. Artists on older Audetic Takes versions still show up, read from their catalog.
+- Explore and artist pages call the artists an artist lists **Friends** (Audetic Takes v0.5). Friends on a private network are skipped, so a list can't point your phone at devices on your own network.
 
 ### Fixed
 

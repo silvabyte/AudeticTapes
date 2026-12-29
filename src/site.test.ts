@@ -21,7 +21,7 @@ const manifest = (fields: Record<string, unknown>) => ({
   url: origin,
   catalog: `${origin}/api/catalog`,
   feed: `${origin}/feed.xml`,
-  neighbors: [],
+  friends: [],
   evolution: false,
   software: { name: 'audetic-takes', version: '0.5.0' },
   ...fields,
@@ -47,7 +47,7 @@ describe('reading a site’s card from its manifest', () => {
         name: 'Wrens',
         tagline: '',
         maybeCatalogUrl: Option.none(),
-        neighbors: [],
+        friends: [],
         evolution: false,
         maybeSoftwareVersion: Option.none(),
       }),
@@ -62,11 +62,11 @@ describe('reading a site’s card from its manifest', () => {
     expect(readCard(origin, 'nope')).toEqual(Option.none())
   })
 
-  test('keeps the neighbors it can read, once each, never the site itself', () => {
+  test('keeps the friends it can read, once each, never the site itself', () => {
     const card = readCard(
       origin,
       manifest({
-        neighbors: [
+        friends: [
           { origin: 'https://moth.example/', name: 'Moth' },
           { origin: 'https://MOTH.example', name: 'Moth again' },
           { origin, name: 'Wrens' },
@@ -77,7 +77,7 @@ describe('reading a site’s card from its manifest', () => {
         ],
       }),
     )
-    expect(Option.map(card, ({ neighbors }) => neighbors)).toEqual(
+    expect(Option.map(card, ({ friends }) => friends)).toEqual(
       Option.some([
         { origin: 'https://moth.example', name: 'Moth' },
         { origin: 'https://lark.example', name: 'lark.example' },
@@ -85,11 +85,30 @@ describe('reading a site’s card from its manifest', () => {
     )
   })
 
-  test('a neighbors field that isn’t a list counts as none', () => {
+  test('skips friends on loopback or a private network', () => {
+    const json = manifest({
+      friends: [
+        { origin: 'http://localhost:8702', name: 'Local' },
+        { origin: 'https://192.168.1.20', name: 'LAN' },
+        { origin: 'https://nas.local', name: 'NAS' },
+        { origin: 'https://moth.example', name: 'Moth' },
+      ],
+    })
+    const friendsOf = (privateHostsAllowed: boolean) =>
+      Option.map(readCard(origin, json, privateHostsAllowed), ({ friends }) =>
+        friends.map(friend => friend.name),
+      )
+    expect(friendsOf(false)).toEqual(Option.some(['Moth']))
+    expect(friendsOf(true)).toEqual(
+      Option.some(['Local', 'LAN', 'NAS', 'Moth']),
+    )
+  })
+
+  test('a friends field that isn’t a list counts as none', () => {
     expect(
       Option.map(
-        readCard(origin, manifest({ neighbors: { moth: true } })),
-        ({ neighbors }) => neighbors,
+        readCard(origin, manifest({ friends: { moth: true } })),
+        ({ friends }) => friends,
       ),
     ).toEqual(Option.some([]))
   })
@@ -137,14 +156,14 @@ describe('a site with Evolution', () => {
   test('a site without it reads as before', () => {
     const site = toSite(origin, Option.none(), catalogFixture)
     expect(site.evolution).toBe(false)
-    expect(site.neighbors).toEqual([])
+    expect(site.friends).toEqual([])
   })
 })
 
 describe('the Takes v0.5 contract fixtures', () => {
-  test('the manifest’s neighbors and Evolution flag', () => {
+  test('the manifest’s friends and Evolution flag', () => {
     const card = Option.getOrThrow(readCard(manifestV05.url, manifestV05))
-    expect(card.neighbors).toEqual([
+    expect(card.friends).toEqual([
       { origin: 'https://mara.band', name: 'Mara' },
       { origin: 'https://lowtide.workers.dev', name: 'Low Tide' },
     ])
@@ -174,10 +193,10 @@ describe('the Takes v0.5 contract fixtures', () => {
     expect(site.singles[0]?.evolution).toEqual([])
   })
 
-  test('a malformed take or neighbor costs only itself, not the site', () => {
+  test('a malformed take or friend costs only itself, not the site', () => {
     const broken = {
       ...catalogV05,
-      neighbors: [{ origin: 42 }],
+      friends: [{ origin: 42 }],
       singles: [
         {
           ...catalogV05.singles[0],
@@ -201,18 +220,18 @@ describe('names from a manifest', () => {
         origin,
         manifest({
           name: 'Wrens\u202E\n  official',
-          neighbors: [{ origin: 'https://moth.example', name: '\u0007 ' }],
+          friends: [{ origin: 'https://moth.example', name: '\u0007 ' }],
         }),
       ),
     )
     expect(card.name).toBe('Wrens official')
-    expect(card.neighbors).toEqual([
+    expect(card.friends).toEqual([
       { origin: 'https://moth.example', name: 'moth.example' },
     ])
   })
 })
 
-describe('Explore’s card for a neighbor', () => {
+describe('Explore’s card for a friend', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
@@ -231,7 +250,7 @@ describe('Explore’s card for a neighbor', () => {
     const card = await Effect.runPromise(loadCard(origin))
     expect(card.origin).toBe(origin)
     expect(card.name).toBe('The Wrens')
-    expect(card.neighbors).toEqual([])
+    expect(card.friends).toEqual([])
   })
 
   test('a site with neither says why', async () => {
