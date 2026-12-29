@@ -3,7 +3,7 @@ import { Command, click, expect, given, role, scene, text } from 'foldkit/scene'
 import { describe, test } from 'vitest'
 
 import { Message } from './message'
-import { booted, followOps, moth, site, wrens } from './test/fixtures'
+import { booted, followOps, moth, site, track, wrens } from './test/fixtures'
 import { CreateLocker, RecordEdits, SyncLocker, update } from './update'
 import { view } from './view/layout'
 
@@ -73,6 +73,36 @@ describe('app', () => {
         Message.FailedRecordEdits({ reason: 'disk full' }),
       ),
       expect(text('That change couldn’t be saved: disk full')).toExist(),
+    )
+  })
+
+  test('an Evolution tape can be collected once its takes are known', () => {
+    const href = `https://tapes.audetic.link/tape?ref=${encodeURIComponent(
+      `${wrens}/evolution/evo`,
+    )}`
+    const evolution = {
+      ...track('evo', Option.none()),
+      evolution: [
+        {
+          takeId: 'take-1',
+          number: 1,
+          maybeRecordedAt: Option.none(),
+          maybeSharedAt: Option.none(),
+          maybeDurationMs: Option.none(),
+          maybeLinerNote: Option.none(),
+          isPrimary: true,
+        },
+      ],
+    }
+    scene(
+      { update, view },
+      given(booted(href)),
+      expect(role('button', { name: '+ Collect' })).toBeDisabled(),
+    )
+    scene(
+      { update, view },
+      given(booted(href, [], [site(wrens, 'Wrens', [], [evolution])])),
+      expect(role('button', { name: '+ Collect' })).toBeEnabled(),
     )
   })
 })

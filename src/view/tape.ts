@@ -204,7 +204,13 @@ const cardHeader = (
   byline,
 ]
 
-const collectToggle = (model: Model, snapshot: TapeSnapshot, h: H): Html => {
+// `canCollect` false: the tape isn't known well enough to collect yet.
+const collectToggle = (
+  model: Model,
+  snapshot: TapeSnapshot,
+  h: H,
+  canCollect = true,
+): Html => {
   const { shelf } = viewContext(model)
   const collected = isCollected(shelf, snapshot.ref)
   return h.button(
@@ -212,6 +218,7 @@ const collectToggle = (model: Model, snapshot: TapeSnapshot, h: H): Html => {
       h.Type('button'),
       h.Class(`key flex-1 ${collected ? '' : 'key-signal'}`),
       h.AriaPressed(collected ? 'true' : 'false'),
+      h.Disabled(!collected && !canCollect),
       h.OnClick(
         collected
           ? Message.ClickedUncollectTape({ ref: snapshot.ref })
@@ -458,6 +465,13 @@ const evolutionContent = (
   }
 }
 
+const isEvolutionKnown = (
+  maybeSite: Option.Option<Site>,
+  tape: Tape,
+): boolean =>
+  tape._tag === 'Evolution' &&
+  Option.isSome(Option.flatMap(maybeSite, site => findTrack(site, tape.songId)))
+
 const artistTapeView = (
   model: Model,
   tape: Tape,
@@ -626,7 +640,15 @@ const artistTapeView = (
         isPlayerActive,
         [
           playButton(content.queue, h),
-          collectToggle(model, content.snapshot, h),
+          // An Evolution tape remembers the takes shared when it's
+          // collected, so the Inbox can tell later ones apart: wait for the
+          // artist's site to say which they are.
+          collectToggle(
+            model,
+            content.snapshot,
+            h,
+            tape._tag !== 'Evolution' || isEvolutionKnown(maybeSite, tape),
+          ),
         ],
         h,
       ),
