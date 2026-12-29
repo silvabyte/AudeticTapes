@@ -74,8 +74,8 @@ test('Explore walks the webring two hops from who you follow', async ({
   await page.goto(siteLink(WRENS))
   await button(page, /^\+ Follow$/i).click()
   await page.getByRole('link', { name: /^explore$/i }).click()
-  await expect(page.getByText('Moth Choir')).toBeVisible()
-  await expect(page.getByText('Lark & Low')).toBeVisible()
+  await expect(page.getByText('Moth Choir', { exact: true })).toBeVisible()
+  await expect(page.getByText('Lark & Low', { exact: true })).toBeVisible()
 })
 
 test('a tape saved offline plays when the artist’s site is down', async ({

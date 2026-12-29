@@ -134,18 +134,22 @@ const songKey = (origin: string, songId: string): string =>
   `${origin} ${songId}`
 
 // Every song in a tape saved on this device. Evolution tapes are left out:
-// their tracks are demo takes, not the song as released.
+// their tracks are demo takes, not the song as released. When a song is in
+// both a mix and an artist's tape, the artist's tape names it: a mix saved
+// before its sites were read only knows placeholder names.
 export const savedSongs = (
   downloads: Readonly<Record<string, Download>>,
-): SavedSongs =>
-  Record.fromEntries(
-    Array.flatMap(Record.toEntries(downloads), ([ref, download]) => {
+): SavedSongs => {
+  const entries = Array.flatMap(
+    Record.toEntries(downloads),
+    ([ref, download]) => {
       const kind = Option.map(parseRef(ref), tape => tape._tag)
       return download._tag !== 'Saved' || Option.contains(kind, 'Evolution')
         ? []
-        : Array.map(download.tracks, (track): [string, SavedSong] => [
-            songKey(track.origin, track.songId),
-            {
+        : Array.map(download.tracks, track => ({
+            isMix: Option.contains(kind, 'Mix'),
+            key: songKey(track.origin, track.songId),
+            song: {
               track,
               // A mix's tracks carry their own artist; an artist's tape
               // names its artist once.
@@ -153,9 +157,15 @@ export const savedSongs = (
                 ? track.detail
                 : download.artist,
             },
-          ])
-    }),
+          }))
+    },
   )
+  const fromMixes = Array.filter(entries, ({ isMix }) => isMix)
+  const fromArtists = Array.filter(entries, ({ isMix }) => !isMix)
+  return Record.fromEntries(
+    Array.map([...fromMixes, ...fromArtists], ({ key, song }) => [key, song]),
+  )
+}
 
 const savedSong = (
   saved: SavedSongs,

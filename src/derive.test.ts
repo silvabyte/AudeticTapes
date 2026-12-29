@@ -427,6 +427,34 @@ describe('songs saved on this device', () => {
     expect(pointerArtist({}, pointerZ, saved)).toBe('moth.example')
   })
 
+  test('an artist’s tape names a song before a mix saved without its names', () => {
+    const album = Download.Saved({
+      title: 'Tidelines',
+      artist: 'Wrens',
+      tracks: [{ ...savedTrack, detail: 'Wrens · Tidelines' }],
+      bytes: 1000,
+      savedAt: NOW,
+    })
+    const placeholderMix = Download.Saved({
+      title: 'Road trip',
+      artist: 'Mat',
+      tracks: [{ ...savedTrack, title: 'Song', detail: 'wrens.example' }],
+      bytes: 1000,
+      savedAt: NOW,
+    })
+    if (pointerA === undefined) {
+      throw new Error('expected a pointer')
+    }
+    for (const downloads of [
+      { 'mix:abc': placeholderMix, [`${wrens}/album/tidelines`]: album },
+      { [`${wrens}/album/tidelines`]: album, 'mix:abc': placeholderMix },
+    ]) {
+      const saved = savedSongs(downloads)
+      expect(pointerTitle({}, pointerA, saved)).toBe('Song a')
+      expect(pointerArtist({}, pointerA, saved)).toBe('Wrens')
+    }
+  })
+
   test('unfinished saves and Evolution takes don’t stand in for a song', () => {
     const saved = savedSongs({
       'mix:abc': Download.Failed({
