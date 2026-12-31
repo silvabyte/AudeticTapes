@@ -7,6 +7,7 @@ import androidx.annotation.Nullable;
 import androidx.annotation.OptIn;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
+import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultDataSource;
 import androidx.media3.datasource.DefaultHttpDataSource;
@@ -69,7 +70,33 @@ public class PlaybackService extends MediaSessionService {
             open,
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT
         );
-        session = new MediaSession.Builder(this, player).setSessionActivity(openApp).build();
+        session = new MediaSession.Builder(this, player).setSessionActivity(openApp).setCallback(new OwnSongsOnly()).build();
+    }
+
+    // The lock screen, headsets, cars and other apps may play, pause and
+    // seek. Only Tapes itself chooses what is played: another app could
+    // otherwise have this player open any address or file as Tapes.
+    @OptIn(markerClass = UnstableApi.class)
+    private final class OwnSongsOnly implements MediaSession.Callback {
+
+        @NonNull
+        @Override
+        public MediaSession.ConnectionResult onConnect(
+            @NonNull MediaSession session,
+            @NonNull MediaSession.ControllerInfo controller
+        ) {
+            if (getPackageName().equals(controller.getPackageName())) {
+                return MediaSession.Callback.super.onConnect(session, controller);
+            }
+            return new MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                .setAvailablePlayerCommands(
+                    MediaSession.ConnectionResult.DEFAULT_PLAYER_COMMANDS.buildUpon()
+                        .remove(Player.COMMAND_SET_MEDIA_ITEM)
+                        .remove(Player.COMMAND_CHANGE_MEDIA_ITEMS)
+                        .build()
+                )
+                .build();
+        }
     }
 
     @Nullable

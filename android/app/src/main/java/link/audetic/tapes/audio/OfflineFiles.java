@@ -100,6 +100,12 @@ final class OfflineFiles {
             if (status < 200 || status >= 300) {
                 throw new SaveException("The artist’s site answered " + status + ".");
             }
+            // A site that answers a missing song with a page (its own "not
+            // found", a captive portal) must not have that saved as the song.
+            String type = connection.getContentType();
+            if (type != null && (type.startsWith("text/") || type.startsWith("application/json"))) {
+                throw new SaveException("The artist’s site didn’t send a song.");
+            }
             long total = 0;
             try (InputStream input = connection.getInputStream(); OutputStream output = new FileOutputStream(partial)) {
                 byte[] buffer = new byte[64 * 1024];

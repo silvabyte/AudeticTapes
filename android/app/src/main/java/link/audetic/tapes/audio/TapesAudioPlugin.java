@@ -5,6 +5,7 @@ import android.content.Context;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.core.content.ContextCompat;
@@ -48,8 +49,16 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
     // matches it.
     private static final String NOTHING_LOADED = "NOTHING_LOADED";
 
+    // How long the phone is kept awake after a song ends, for the app to
+    // start the next one.
+    private static final long NEXT_SONG_WAKE_MS = 10_000;
+
+    // One at a time, whichever screen asked: when Android rebuilds the
+    // screen, a save the old one started and the new one's retry of it would
+    // otherwise write the same file at once.
+    private static final ExecutorService downloads = Executors.newSingleThreadExecutor();
+
     private final Handler main = new Handler(Looper.getMainLooper());
-    private final ExecutorService downloads = Executors.newSingleThreadExecutor();
     private final List<Runnable> whenConnected = new ArrayList<>();
 
     @Nullable
@@ -60,6 +69,9 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
 
     @Nullable
     private byte[] artwork;
+
+    @Nullable
+    private PowerManager.WakeLock nextSongWake;
 
     private final Runnable reportTime = new Runnable() {
         @Override
@@ -99,6 +111,7 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
         @Override
         public void onPlaybackStateChanged(int state) {
             if (state == Player.STATE_ENDED) {
+                holdForNextSong();
                 emit("ended");
             } else if (state == Player.STATE_READY) {
                 MediaController current = controller;
@@ -132,6 +145,17 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
     @Override
     public void load() {
         QueueForwardingPlayer.setRemoteListener(this);
+        // A song still playing here belongs to a screen Android has since
+        // rebuilt (a font size change does it). This one starts with no
+        // player and no queue, so the song could neither be paused from the
+        // app nor move on: stop it, as swiping the app away does.
+        main.post(() -> {
+            QueueForwardingPlayer left = PlaybackService.currentPlayer();
+            if (left != null) {
+                left.stop();
+                left.clearMediaItems();
+            }
+        });
     }
 
     @Override
@@ -143,6 +167,7 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
             current.setHasNext(false);
         }
         main.removeCallbacks(reportTime);
+        releaseNextSongWake();
         if (controller != null) {
             controller.removeListener(playerListener);
             controller.release();
@@ -152,7 +177,6 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
             MediaController.releaseFuture(connecting);
             connecting = null;
         }
-        downloads.shutdown();
     }
 
     // PLAYBACK
@@ -170,9 +194,14 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
         long durationMs = call.getDouble("durationMs", 0.0).longValue();
         boolean hasNext = Boolean.TRUE.equals(call.getBoolean("hasNext", false));
 
-        Uri uri = OfflineFiles.isSaved(getContext(), src)
-            ? Uri.fromFile(OfflineFiles.fileFor(getContext(), src))
-            : Uri.parse(src);
+        boolean isSaved = OfflineFiles.isSaved(getContext(), src);
+        // Songs come from artists' sites or from this app's saved copies,
+        // never from another file or app on the phone.
+        if (!isSaved && !src.startsWith("https://") && !src.startsWith("http://")) {
+            call.reject("This song can’t be played.");
+            return;
+        }
+        Uri uri = isSaved ? Uri.fromFile(OfflineFiles.fileFor(getContext(), src)) : Uri.parse(src);
         MediaMetadata.Builder metadata = new MediaMetadata.Builder()
             .setTitle(title)
             .setArtist(artist)
@@ -189,6 +218,7 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
         MediaItem item = new MediaItem.Builder().setMediaId(src).setUri(uri).setMediaMetadata(metadata.build()).build();
 
         withController(call, current -> {
+            releaseNextSongWake();
             QueueForwardingPlayer player = PlaybackService.currentPlayer();
             if (player != null) {
                 player.setHasNext(hasNext);
@@ -367,6 +397,31 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
             },
             ContextCompat.getMainExecutor(context)
         );
+    }
+
+    // NOTE: The player keeps the phone awake only while a song plays. The
+    // next song is chosen by the web app, so with the screen off the phone
+    // could fall asleep between the two and the tape would stop there.
+    private void holdForNextSong() {
+        QueueForwardingPlayer player = PlaybackService.currentPlayer();
+        if (player == null || !player.hasNextMediaItem()) {
+            return;
+        }
+        if (nextSongWake == null) {
+            PowerManager power = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
+            if (power == null) {
+                return;
+            }
+            nextSongWake = power.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "AudeticTapes:nextSong");
+            nextSongWake.setReferenceCounted(false);
+        }
+        nextSongWake.acquire(NEXT_SONG_WAKE_MS);
+    }
+
+    private void releaseNextSongWake() {
+        if (nextSongWake != null && nextSongWake.isHeld()) {
+            nextSongWake.release();
+        }
     }
 
     private void emit(String type) {
