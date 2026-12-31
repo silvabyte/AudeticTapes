@@ -87,7 +87,7 @@ test('an Evolution tape lists every take the artist shared', async ({
   page,
 }) => {
   await page.goto(siteLink(WRENS))
-  await page.getByRole('link', { name: /Evolution: 3 takes/ }).click()
+  await page.getByRole('link', { name: /^EVO 3/ }).click()
   await expect(page.getByText(/Evolution · 3\stakes/i)).toBeVisible()
   await expect(button(page, /TK 01/)).toBeVisible()
   await expect(button(page, /TK 03.*the released take/)).toBeVisible()
@@ -114,6 +114,19 @@ test('a tape saved offline plays when the artist’s site is down', async ({
   await expect(page.getByRole('heading', { name: 'Tidelines' })).toBeVisible()
   await button(page, /^▶ Play$/i).click()
   await expectPlaying(page, 'Harbor Lights')
+})
+
+test('saving a tape keeps the keyboard on its button and says when it is saved', async ({
+  page,
+}) => {
+  await openTidelines(page)
+  await button(page, /Save offline/i).focus()
+  await page.keyboard.press('Enter')
+
+  await expect(
+    page.getByRole('status').filter({ hasText: /✓ Offline/ }),
+  ).toBeVisible()
+  await expect(button(page, /^Remove download$/i)).toBeFocused()
 })
 
 test('a mix saved offline names and plays its songs when the sites are down', async ({
@@ -150,11 +163,43 @@ test('one visit is enough to open Tapes and play a saved tape with no connection
     await navigator.serviceWorker.ready
   })
 
+  // NOTE: Offline alone still lets the browser answer from its HTTP cache.
+  await takeSitesDown(page)
   await context.setOffline(true)
   await page.reload()
   await expect(page.getByRole('heading', { name: 'Tidelines' })).toBeVisible()
   await button(page, /^▶ Play$/i).click()
   await expectPlaying(page, 'Harbor Lights')
+})
+
+test('a new version that only half arrives leaves the one before it to open offline', async ({
+  page,
+  context,
+}) => {
+  await page.goto('/')
+  await page.evaluate(async () => {
+    await navigator.serviceWorker.ready
+  })
+
+  // The next release's page arrives; its script never does.
+  await context.route(
+    url => url.pathname === '/',
+    (route: Route) =>
+      route.fulfill({
+        contentType: 'text/html',
+        body: '<!doctype html><script type="module" src="/assets/index-next.js"></script>',
+      }),
+  )
+  await context.route('**/assets/index-next.js', (route: Route) =>
+    route.abort(),
+  )
+  await page.reload()
+  await expect(page.getByRole('link', { name: /^shelf$/i })).toHaveCount(0)
+
+  await context.unrouteAll()
+  await context.setOffline(true)
+  await page.reload()
+  await expect(page.getByRole('link', { name: /^shelf$/i })).toBeVisible()
 })
 
 test('pausing a song that is still loading isn’t an error, and ▶ picks it up', async ({

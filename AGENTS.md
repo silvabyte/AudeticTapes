@@ -32,8 +32,10 @@ Audetic Tapes is the fan app of the Audetic suite: one deployment (`tapes.audeti
 - `migrations/` holds the relay's D1 SQL.
 - `src/audio/` is the player's audio seam: `AudioOutput` (`output.ts`) with a web implementation (`<audio>` + Media Session) and a native one that talks to the `TapesAudio` Capacitor plugin (Android, Media3). `player.ts` only sees `AudioEvent`s; lock-screen buttons arrive as `Remote*` events.
 - `src/offline/store.ts` keeps saved tapes: track lists in IndexedDB, audio in IndexedDB (web/iOS) or app files via the plugin (Android). Downloads only start from a fan's tap, one tape at a time (`update.ts`, `continueSaving`).
+- Foldkit's build stamps every view function's result with that function's identity, and never patches an element built by one function into one built by another. A control that must stay the same element across states (to keep focus) is built in one place from computed parts: see `offlineControl` in `src/view/tape.ts`.
+- The page (`pageView` in `src/view/layout.ts`) is drawn through a lazy slot from `PageModel` (`src/view/context.ts`), which leaves out the player's position, so a playing song doesn't redraw it. A view that needs another part of the Model adds it to `PageModel` and the slot's arguments.
 - `src/evolution.ts` and `readCard` in `src/site.ts` read Takes v0.5 fields leniently and outside the contract's strict decode (see `withoutLenientFields`): a malformed take or friend costs only itself.
-- `bun run dev:takes` (`scripts/fake-takes.ts`) serves three fake Takes v0.5 sites on :8701–8703 for trying Evolution, friends and offline saves. `bun run test:e2e` (Playwright, `e2e/`) runs the built app against them; build first. `scripts/ios-sim.sh` runs the iOS app in the Simulator.
+- `bun run dev:takes` (`scripts/fake-takes.ts`) serves three fake Takes v0.5 sites on :8701–8703 for trying Evolution, friends and offline saves. Their friends (and so Explore) only show in a browser on localhost: the native shells skip friends on loopback and private hosts (`isPrivateTapes`). `bun run test:e2e` (Playwright, `e2e/`) runs the built app against them; build first. `scripts/ios-sim.sh` runs the iOS app in the Simulator.
 
 ### Running
 
@@ -43,7 +45,7 @@ Audetic Tapes is the fan app of the Audetic suite: one deployment (`tapes.audeti
 
 ### Shipping rules
 
-- **Keep `main` releasable.** Every push that passes CI deploys tapes.audetic.link and cuts a release (`scripts/release.ts`). Never bump the version or tag by hand.
+- **Keep `main` releasable.** Every push to `main` deploys tapes.audetic.link (it doesn't wait for CI), and every one that passes CI cuts a release (`scripts/release.ts`). Never bump the version or tag by hand.
 - **Put fan-facing notes under `## [Unreleased]`** in `CHANGELOG.md` in the same change. `### Added`, `### Changed`, `### Deprecated` or `### Removed` make a minor release, anything else a patch.
 - **Migrations are append-only.** `bun run check:migrations` enforces it against the last tag.
 - **Relay protocol changes are additive.** Old app versions stay installed on phones for months. Add routes and fields; never change what an existing one means. Bump `PROTOCOL_VERSION` in `src/shared/locker.ts` when a client may need to detect a new capability.

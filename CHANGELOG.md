@@ -26,6 +26,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Pausing or skipping a song while it's still loading no longer says it couldn't be played, and ⏮ no longer freezes the seek bar.
 - Shelf changes and saved songs keep working when a phone drops the app's storage in the background, instead of failing until you restart it.
 - Mix, collect and Locker links open in the app when it's installed, including the link that launched it.
+- Tapes stays smooth while a song plays: the page behind the player is no longer redrawn several times a second.
+- A saved song starts on the first tap in Safari, and the song before it stops right away instead of playing on while the saved one loads.
+- A new version of Tapes that only half arrives on a bad connection no longer leaves you with a blank page offline; the version you had keeps opening. Old versions' files are cleared out to leave room for saved songs.
+- Explore keeps reading when you follow an artist from it, still finds an artist's friends when their catalog can't be read, and never reads more than 40 sites, however long a friends list is.
+- An artist's site still opens when part of its band page (bio, links or photo) can't be read.
+- Saving a tape no longer keeps a web page an artist's site sent in place of a song.
+- Screen readers hear when a tape has been saved, when a song can't be played, which song is playing and what the shelf's ⤓ mark means. The Save offline button keeps keyboard focus as it changes, small status text is darker, and the small offline buttons are easier to tap.
+- In the Android app: a link that opened the app is opened once, not twice; the next song starts with the screen off even when the phone is about to sleep; and a song can't be left playing with no player showing after Android rebuilds the screen.
 - An artist's page counts "1 album" and "1 single" instead of "1 albums", and screen readers no longer hear "by Mixed by" on a mix's spine.
 
 ## [0.2.1] - 2026-12-26

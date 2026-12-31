@@ -6,16 +6,16 @@ Every artist on Audetic Takes runs their own site, on their own Cloudflare accou
 
 ## Your Shelf
 
-| On the shelf  | What it is                                                                                                                                                           |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Following** | Artists you follow. Paste a site's address, tap **+ Tapes** on an artist's page, or find them through other artists.                                                 |
-| **Library**   | Songs you saved with ♥, from any artist.                                                                                                                             |
-| **Tapes**     | Albums and singles you collected, each a cassette with its own J-card: artist, title, track list, and a shell colour of its own. It still shows when a site is down. |
-| **Mixes**     | Mixtapes you made or were sent. They mix songs from any artists you like.                                                                                            |
-| **Inbox**     | What's new from the artists you follow: new releases, and teasers that just went live. Worked out on your device from their catalogs.                                |
-| **Explore**   | Artists list their friends (a webring). Explore walks two hops out from the artists you follow, on your device, with no central index.                               |
-| **Evolution** | Some songs come with their earlier takes (Takes v0.5). Collect a song's Evolution tape to hear it grow, TK 01 to now, with the artist's liner notes.                 |
-| **Offline**   | Save any tape to your device to play it without a connection. Only when you ask, one tape at a time; remove it from the shelf's **On this device** panel.            |
+| On the shelf  | What it is                                                                                                                                                                                      |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Following** | Artists you follow. Paste a site's address, tap **+ Tapes** on an artist's page, or find them through other artists.                                                                            |
+| **Library**   | Songs you saved with ♥, from any artist.                                                                                                                                                        |
+| **Tapes**     | Albums, singles, Evolution tapes and mixtapes you collected, each a cassette with its own J-card: artist, title, track list, and a shell colour of its own. It still shows when a site is down. |
+| **Mixes**     | Mixtapes you made or were sent. They mix songs from any artists you like.                                                                                                                       |
+| **Inbox**     | What's new from the artists you follow: new releases, teasers that just went live, and new takes on Evolution tapes you collected. Worked out on your device from their catalogs.               |
+| **Explore**   | Artists list their friends (a webring). Explore walks two hops out from the artists you follow (up to 40 sites), on your device, with no central index.                                         |
+| **Evolution** | Some songs come with their earlier takes (Takes v0.5). Collect a song's Evolution tape to hear it grow, TK 01 to now, with the artist's liner notes.                                            |
+| **Offline**   | Save any tape to your device to play it without a connection. Only when you ask, one tape at a time; remove it from the shelf's **On this device** panel.                                       |
 
 ### Links
 
@@ -65,23 +65,24 @@ Artists never see who follows them. An artist's own fan list (sign-ups on their 
                                              a fan's phone, laptop, tablet
 ```
 
-- **The Shelf is an op log.** Each change sets or clears one key (`follow <site>`, `save <site> <song>`, `tape <ref>`, `mix <id>`). Merging keeps the newest change per key, stamped with a hybrid logical clock, so devices agree whatever order changes arrive in, and a phone with a wrong clock doesn't lose edits.
+- **The Shelf is an op log.** Each change sets or clears one key (`follow <site>`, `save <site> <song>`, `tape <ref>`, `seen <ref>`, `mix <id>`, `pref <name>`). Merging keeps the newest change per key, stamped with a hybrid logical clock, so devices agree whatever order changes arrive in, and a phone with a wrong clock doesn't lose edits.
 - **Keys come from one secret.** A Locker is a random 256-bit secret. The locker id, the write token and the encryption key are all derived from it with HKDF (WebCrypto). A passkey's WebAuthn PRF output wraps the secret for that passkey.
 - **One domain.** The app, the relay (`/l/*`) and the native app link files (`/.well-known/apple-app-site-association`, `/.well-known/assetlinks.json`) are all served by one Cloudflare Worker on `tapes.audetic.link`. Passkeys are bound to that name, so the relay is never moved to another host.
 - **Open Doors** is the public contract between Takes sites and Tapes (see [below](#the-open-doors-contract)).
 
 ## Repository layout
 
-| Path                   | What                                                                                      |
-| ---------------------- | ----------------------------------------------------------------------------------------- |
-| `src/`                 | The Foldkit app: shelf, tapes, mixes, inbox, explore, Locker screens and the player.      |
-| `src/shared/`          | Pure code shared by the app and the relay: op log, mix codec, Locker protocol and crypto. |
-| `src/worker/`          | The Cloudflare Worker: static assets, the Locker relay and the app link files.            |
-| `migrations/`          | D1 SQL for the relay. Append-only.                                                        |
-| `packages/open-doors/` | `@audetic/open-doors`, vendored from Audetic Takes ([details](packages/README.md)).       |
-| `android/`, `ios/`     | The Capacitor shells.                                                                     |
-| `alchemy.run.ts`       | Infrastructure: the Worker, its custom domain and the D1 database.                        |
-| `scripts/`             | Release, deploy preflight, migration and contract checks.                                 |
+| Path                   | What                                                                                                                                          |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `src/`                 | The Foldkit app: shelf, tapes, mixes, inbox, explore, Locker screens and the player.                                                          |
+| `src/shared/`          | Pure code shared by the app and the relay: op log, mix codec, Locker protocol and crypto.                                                     |
+| `src/worker/`          | The Cloudflare Worker: static assets, the Locker relay and the app link files.                                                                |
+| `migrations/`          | D1 SQL for the relay. Append-only.                                                                                                            |
+| `packages/open-doors/` | `@audetic/open-doors`, vendored from Audetic Takes ([details](packages/README.md)).                                                           |
+| `android/`, `ios/`     | The Capacitor shells.                                                                                                                         |
+| `alchemy.run.ts`       | Infrastructure: the Worker, its custom domain and the D1 database.                                                                            |
+| `scripts/`             | Release, deploy preflight, migration and contract checks; the fake Takes sites (`fake-takes.ts`) and the iOS Simulator runner (`ios-sim.sh`). |
+| `e2e/`                 | Playwright smoke tests against the fake Takes sites (`playwright.config.ts`).                                                                 |
 
 ## Develop
 
@@ -171,7 +172,7 @@ cd android && ./gradlew assembleDebug      # android/app/build/outputs/apk/debug
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-CI builds a debug APK on every push (the `audetic-tapes-debug-apk` artifact). Debug builds allow plain `http://` to `localhost`/`10.0.2.2`, so with `bun run dev:takes` and `adb reverse tcp:8701 tcp:8701` (and 8702, 8703) a phone can read the fake Takes sites. Open a screen straight from the shell:
+CI builds a debug APK on every pull request and every push to `main` (the `audetic-tapes-debug-apk` artifact). Debug builds allow plain `http://` to `localhost`/`10.0.2.2`, so with `bun run dev:takes` and `adb reverse tcp:8701 tcp:8701` (and 8702, 8703) a phone can read the fake Takes sites. Their Friends and Explore only show in a browser on `localhost`: the apps skip friends on loopback and private-network addresses. Open a screen straight from the shell:
 
 ```sh
 adb shell am start -a android.intent.action.VIEW -d 'audetic-tapes://c?site=http%3A%2F%2Flocalhost%3A8701' link.audetic.tapes
