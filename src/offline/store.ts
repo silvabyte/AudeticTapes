@@ -217,6 +217,13 @@ const UNREACHABLE =
 const CONNECTION_LOST =
   'The connection dropped. Check your connection and try again.'
 
+// A site that answers a missing song with a page (its own "not found", a
+// captive portal) must not have that saved as the song.
+const isPage = (response: Response): boolean =>
+  /^(text\/|application\/json)/i.test(
+    response.headers.get('content-type') ?? '',
+  )
+
 const fetchAudio = (url: string): Promise<Blob> =>
   fetch(url, {
     mode: 'cors',
@@ -224,17 +231,19 @@ const fetchAudio = (url: string): Promise<Blob> =>
     referrerPolicy: 'no-referrer',
   }).then(
     response =>
-      response.ok
-        ? response.blob().catch(() => {
-            throw new Error(CONNECTION_LOST)
-          })
-        : Promise.reject(
-            new Error(
-              response.status === 404 || response.status === 403
-                ? 'A song on this tape isn’t public any more.'
-                : `The artist’s site answered ${response.status}.`,
+      response.ok && isPage(response)
+        ? Promise.reject(new Error('The artist’s site didn’t send a song.'))
+        : response.ok
+          ? response.blob().catch(() => {
+              throw new Error(CONNECTION_LOST)
+            })
+          : Promise.reject(
+              new Error(
+                response.status === 404 || response.status === 403
+                  ? 'A song on this tape isn’t public any more.'
+                  : `The artist’s site answered ${response.status}.`,
+              ),
             ),
-          ),
     () => Promise.reject(new Error(UNREACHABLE)),
   )
 

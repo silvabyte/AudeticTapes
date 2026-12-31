@@ -43,8 +43,19 @@ const changeState = (
       store.put(encodeDeviceState(result.state), RECORD_KEY)
     }
     transaction.oncomplete = () => resolve(result.state)
-    transaction.onerror = () => reject(transaction.error)
-    transaction.onabort = () => reject(transaction.error)
+    // NOTE: Every failure ends in abort, a failed request's included (its
+    // error bubbles first, before transaction.error is set, so rejecting
+    // there would reject with nothing).
+    transaction.onabort = () => {
+      const error = transaction.error
+      reject(
+        error?.name === 'QuotaExceededError'
+          ? new Error(
+              'This device is out of room. Remove a saved tape to make space.',
+            )
+          : (error ?? new Error('This device couldn’t save that.')),
+      )
+    }
   })
 
 const openStore = (): Promise<DeviceStore> => {

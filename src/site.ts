@@ -154,7 +154,9 @@ const readFriends = (
 // NOTE: The contract's schemas check Takes v0.5's `evolution` (per track) and
 // `friends` strictly. Tapes reads those leniently itself (readCatalogEvolution,
 // the manifest's friends), so they're dropped before the strict decode: one
-// malformed take must cost that take, not the whole site.
+// malformed take must cost that take, not the whole site. The band page's
+// profile fields (bio, links, photo) go too: Tapes shows none of them, so a
+// bad one mustn't cost the site either.
 const omit = (
   record: Readonly<Record<string, unknown>>,
   keys: ReadonlyArray<string>,
@@ -178,6 +180,7 @@ export const withoutLenientFields = (json: unknown): unknown => {
   const albums = json['albums']
   return {
     ...omit(json, ['friends']),
+    profile: withoutKeys(json['profile'], ['bio', 'links', 'maybePhotoUrl']),
     albums: globalThis.Array.isArray(albums)
       ? albums.map(entry =>
           isRecord(entry)

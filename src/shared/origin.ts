@@ -22,7 +22,10 @@ export const normalizeOrigin = (input: string): Option.Option<string> => {
       url.protocol === 'https:' && url.hostname.includes('.')
     const isLocalDev =
       isLocal && (url.protocol === 'http:' || url.protocol === 'https:')
-    return isPublicHttps || isLocalDev ? Option.some(url.origin) : Option.none()
+    // NOTE: "wrens.example." (a fully qualified name) is the same site as
+    // "wrens.example"; without this it would be a second key for it.
+    const origin = url.origin.replace(/\.(?=(?::\d+)?$)/, '')
+    return isPublicHttps || isLocalDev ? Option.some(origin) : Option.none()
   })
 }
 

@@ -213,6 +213,24 @@ describe('the Takes v0.5 contract fixtures', () => {
   })
 })
 
+describe('band page fields Tapes doesn’t show', () => {
+  test('don’t cost the site when one is malformed', () => {
+    const broken = {
+      ...catalogV05,
+      profile: {
+        ...catalogV05.profile,
+        bio: null,
+        links: [{ url: 'https://wrens.example/shop' }],
+        maybePhotoUrl: 7,
+      },
+    }
+    expect(() => decodeCatalog(broken)).toThrow()
+    expect(decodeCatalog(withoutLenientFields(broken)).profile.name).toBe(
+      catalogV05.profile.name,
+    )
+  })
+})
+
 describe('names from a manifest', () => {
   test('are one clean line, never disguised by bidi or control characters', () => {
     const card = Option.getOrThrow(
