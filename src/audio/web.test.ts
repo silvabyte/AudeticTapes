@@ -1,5 +1,5 @@
 import { Option } from 'effect'
-import { describe, expect, test, vi } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { type AudioEvent } from './output'
 
@@ -25,6 +25,10 @@ const nowPlaying = {
 }
 
 describe('the web audio output', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
   test('pausing a saved song before it has loaded says Paused', () => {
     const output = makeWebOutput()
     const events: Array<AudioEvent['_tag']> = []
@@ -38,6 +42,43 @@ describe('the web audio output', () => {
 
     expect(events).toContain('Paused')
     pendingBlob.resolve(Option.none())
+  })
+
+  const transport = { hasPrevious: false, hasNext: true }
+
+  // Starts loading a saved song and hands back the <audio> element.
+  const loadSaved = (output: ReturnType<typeof makeWebOutput>) => {
+    const play = vi
+      .spyOn(HTMLMediaElement.prototype, 'play')
+      .mockResolvedValue(undefined)
+    void output.load('https://wrens.example/a', nowPlaying, transport)
+    const element: unknown = play.mock.contexts[0]
+    if (!(element instanceof HTMLMediaElement)) {
+      throw new Error('The output never asked its element to play.')
+    }
+    return { element, play }
+  }
+
+  test('a saved song asks for sound inside the tap, before its copy has arrived', () => {
+    const { play } = loadSaved(makeWebOutput())
+
+    expect(play).toHaveBeenCalledTimes(1)
+    pendingBlob.resolve(Option.none())
+  })
+
+  test('the song before ending while a saved one is on its way doesn’t skip it', async () => {
+    const output = makeWebOutput()
+    const events: Array<AudioEvent['_tag']> = []
+    output.listen(event => events.push(event._tag))
+    const { element } = loadSaved(output)
+
+    element.dispatchEvent(new Event('ended'))
+    expect(events).not.toContain('Ended')
+
+    pendingBlob.resolve(Option.none())
+    await Promise.resolve()
+    element.dispatchEvent(new Event('ended'))
+    expect(events).toContain('Ended')
   })
 
   // Loads a song whose play() ends with the browser's `reason`.

@@ -8,6 +8,7 @@ import {
   SEEK_SCALE,
   Scrub,
   Seek,
+  StopAudio,
   type Track,
   initModel,
   playQueue,
@@ -234,6 +235,139 @@ describe('player', () => {
     )
   })
 
+  const second: Track = {
+    ...recordedTrack,
+    src: 'https://wrens.example/api/takes/take-8/audio',
+    songId: 'song-8',
+    title: 'Low tide',
+  }
+  const third: Track = {
+    ...recordedTrack,
+    src: 'https://wrens.example/api/takes/take-9/audio',
+    songId: 'song-9',
+    title: 'Salt',
+  }
+  const tape = [recordedTrack, second, third]
+  // The first song of the tape, heard playing.
+  const playingTape = update(
+    playQueue(initModel(), tape, 0).model,
+    Message.AudioStartedPlaying(),
+  ).model
+
+  test('a song that ends starts the next one, and the last one stops the tape', () => {
+    story(
+      update,
+      given(playingTape),
+      message(Message.AudioEnded()),
+      Command.expectExact(
+        LoadTrack({ track: second, hasPrevious: true, hasNext: true }),
+      ),
+      model(next => {
+        expect(next.index).toBe(1)
+        expect(next.playback._tag).toBe('Loading')
+      }),
+      Command.resolve(LoadTrack, Message.CompletedLoadTrack()),
+    )
+    story(
+      update,
+      given(
+        update(
+          playQueue(initModel(), tape, 2).model,
+          Message.AudioStartedPlaying(),
+        ).model,
+      ),
+      message(Message.AudioEnded()),
+      Command.expectNone(),
+      model(ended => {
+        expect(ended.index).toBe(2)
+        expect(ended.playback._tag).toBe('Stopped')
+        expect(ended.positionMs).toBe(0)
+      }),
+    )
+  })
+
+  test('the song before ending just as Next is tapped doesn’t skip a song', () => {
+    story(
+      update,
+      given(playingTape),
+      message(Message.ClickedNext()),
+      Command.expectExact(
+        LoadTrack({ track: second, hasPrevious: true, hasNext: true }),
+      ),
+      Command.resolve(LoadTrack, Message.CompletedLoadTrack()),
+      message(Message.AudioEnded()),
+      Command.expectNone(),
+      model(still => {
+        expect(still.index).toBe(1)
+      }),
+    )
+  })
+
+  test('a song that reports playing after Close doesn’t bring the player back', () => {
+    story(
+      update,
+      given(playingTape),
+      message(Message.ClickedClose()),
+      Command.resolve(StopAudio, Message.CompletedStopAudio()),
+      message(Message.AudioStartedPlaying()),
+      model(closed => {
+        expect(closed.queue).toEqual([])
+        expect(closed.playback._tag).toBe('Stopped')
+      }),
+    )
+  })
+
+  test('⏮ restarts a song that is under way, and goes back from one that just began', () => {
+    const onSecond = update(
+      playQueue(initModel(), tape, 1).model,
+      Message.AudioStartedPlaying(),
+    ).model
+    story(
+      update,
+      given(onSecond),
+      message(
+        Message.AudioReportedTime({
+          positionMs: 40_000,
+          maybeDurationMs: Option.none(),
+        }),
+      ),
+      message(Message.ClickedPrevious()),
+      Command.expectExact(Seek({ positionMs: 0 })),
+      model(restarted => {
+        expect(restarted.index).toBe(1)
+      }),
+      Command.resolve(Seek, Message.CompletedSeek()),
+    )
+    story(
+      update,
+      given(onSecond),
+      message(Message.ClickedPrevious()),
+      Command.expectExact(
+        LoadTrack({ track: recordedTrack, hasPrevious: true, hasNext: true }),
+      ),
+      model(back => {
+        expect(back.index).toBe(0)
+      }),
+      Command.resolve(LoadTrack, Message.CompletedLoadTrack()),
+    )
+  })
+
+  test('a song that can’t be played says so, and ▶ tries it again', () => {
+    story(
+      update,
+      given(playingTape),
+      message(Message.AudioFailed()),
+      model(failed => {
+        expect(failed.playback._tag).toBe('Failed')
+      }),
+      message(Message.ClickedTogglePlay()),
+      Command.expectExact(
+        LoadTrack({ track: recordedTrack, hasPrevious: true, hasNext: true }),
+      ),
+      Command.resolve(LoadTrack, Message.CompletedLoadTrack()),
+    )
+  })
+
   test('the lock screen can seek', () => {
     story(
       update,
@@ -248,11 +382,6 @@ describe('player', () => {
   })
 
   test('the lock screen’s next is offered only when there is a next song', () => {
-    const second: Track = {
-      ...recordedTrack,
-      src: 'https://wrens.example/api/takes/take-8/audio',
-      songId: 'song-8',
-    }
     const loadArgs = (index: number) =>
       Array.from(
         playQueue(initModel(), [recordedTrack, second], index).commands ?? [],

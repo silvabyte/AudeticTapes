@@ -43,6 +43,31 @@ const setActionHandler = (
 const finiteMs = (seconds: number): number =>
   Number.isFinite(seconds) && seconds > 0 ? seconds * 1000 : 0
 
+// One second of silence, as a WAV file (8 kHz, mono, 8-bit).
+const silence = (): Blob => {
+  const sampleRate = 8000
+  const sampleCount = sampleRate
+  const bytes = new Uint8Array(44 + sampleCount).fill(0x80, 44)
+  const header = new DataView(bytes.buffer)
+  const ascii = (offset: number, text: string): void =>
+    [...text].forEach((character, index) =>
+      header.setUint8(offset + index, character.charCodeAt(0)),
+    )
+  ascii(0, 'RIFF')
+  header.setUint32(4, 36 + sampleCount, true)
+  ascii(8, 'WAVEfmt ')
+  header.setUint32(16, 16, true)
+  header.setUint16(20, 1, true)
+  header.setUint16(22, 1, true)
+  header.setUint32(24, sampleRate, true)
+  header.setUint32(28, sampleRate, true)
+  header.setUint16(32, 1, true)
+  header.setUint16(34, 8, true)
+  ascii(36, 'data')
+  header.setUint32(40, sampleCount, true)
+  return new Blob([bytes], { type: 'audio/wav' })
+}
+
 export const makeWebOutput = (): AudioOutput => {
   const audio = new Audio()
   // NOTE: Metadata only: Tapes never prefetches whole songs, which keeps
@@ -61,7 +86,14 @@ export const makeWebOutput = (): AudioOutput => {
     generation: 0,
     // Whether the fan still wants the pending load to play.
     playWanted: false,
+    // A saved copy is on its way from IndexedDB. Until it arrives the
+    // element holds no song (or the silence below), and what it reports
+    // isn't about the song the player is waiting for.
     isLoadPending: false,
+    // Whether this element has started sound yet. Safari only lets it start
+    // from inside a tap until it has.
+    hasPlayed: false,
+    silenceUrl: Option.none<string>(),
     listeners: new Set<(event: AudioEvent) => void>(),
   }
 
@@ -73,9 +105,26 @@ export const makeWebOutput = (): AudioOutput => {
   const durationMs = (): number =>
     state.knownDurationMs > 0 ? state.knownDurationMs : finiteMs(audio.duration)
 
+  // NOTE: With no length to show, the lock screen is told so; otherwise it
+  // would keep the last song's length and progress under the new title.
+  const clearPosition = (): void => {
+    if (!hasMediaSession()) {
+      return
+    }
+    try {
+      navigator.mediaSession.setPositionState()
+    } catch {
+      // NOTE: Older browsers only take a full state.
+    }
+  }
+
   const publishPosition = (): void => {
+    if (!hasMediaSession()) {
+      return
+    }
     const duration = durationMs()
-    if (!hasMediaSession() || duration <= 0) {
+    if (duration <= 0) {
+      clearPosition()
       return
     }
     try {
@@ -116,7 +165,13 @@ export const makeWebOutput = (): AudioOutput => {
   const elementEvents: ReadonlyArray<readonly [string, () => void]> = [
     ['timeupdate', reportTime],
     ['loadedmetadata', reportTime],
-    ['durationchange', reportTime],
+    [
+      'durationchange',
+      () => {
+        publishPosition()
+        reportTime()
+      },
+    ],
     [
       'seeked',
       () => {
@@ -148,8 +203,26 @@ export const makeWebOutput = (): AudioOutput => {
     ['error', () => emit({ _tag: 'Failed' })],
   ]
 
+  // What the element reports while a saved copy is still on its way is left
+  // over from the song before (or is the silence), so it isn't passed on: an
+  // old song's `ended` would otherwise skip the one just asked for.
+  const elementListeners = Array.map(
+    elementEvents,
+    ([event, listener]): readonly [string, () => void] => [
+      event,
+      () => {
+        if (event === 'playing') {
+          state.hasPlayed = true
+        }
+        if (!state.isLoadPending) {
+          listener()
+        }
+      },
+    ],
+  )
+
   const attach = (): (() => void) => {
-    Array.forEach(elementEvents, ([event, listener]) =>
+    Array.forEach(elementListeners, ([event, listener]) =>
       audio.addEventListener(event, listener),
     )
     if (hasMediaSession()) {
@@ -164,7 +237,7 @@ export const makeWebOutput = (): AudioOutput => {
       publishTransport()
     }
     return () => {
-      Array.forEach(elementEvents, ([event, listener]) =>
+      Array.forEach(elementListeners, ([event, listener]) =>
         audio.removeEventListener(event, listener),
       )
       if (hasMediaSession()) {
@@ -204,15 +277,47 @@ export const makeWebOutput = (): AudioOutput => {
     })
   }
 
+  const empty = (): void => {
+    audio.pause()
+    audio.loop = false
+    audio.removeAttribute('src')
+    audio.load()
+  }
+
+  // NOTE: Safari lets an element start sound only from inside a tap, until
+  // it has played once. A saved copy arrives from IndexedDB after the tap is
+  // over, so an element that hasn't played yet starts on silence within the
+  // tap and is handed the song when it arrives. Looping, so the silence
+  // never ends by itself.
+  const holdTheTap = (): void => {
+    if (Option.isNone(state.silenceUrl)) {
+      state.silenceUrl = Option.some(URL.createObjectURL(silence()))
+    }
+    audio.loop = true
+    audio.src = Option.getOrElse(state.silenceUrl, () => '')
+    audio.play().catch(() => undefined)
+  }
+
   // NOTE: Songs without a saved copy start in the same task as the tap. A
   // saved one waits on IndexedDB for its Blob, then plays unless a newer load
   // or a stop came first (its object URL is then let go) or the fan paused.
+  // The song before stops at once rather than playing on through the wait.
   const loadSaved = async (src: string, generation: number): Promise<void> => {
+    // NOTE: An element that has played is only paused, not emptied: it keeps
+    // its hold on the phone's audio while the copy arrives, which a locked
+    // iPhone needs to move on to the next song.
+    if (state.hasPlayed) {
+      audio.pause()
+    } else {
+      holdTheTap()
+    }
+    releaseObjectUrl()
     const maybeBlob = await offlineBlob(src)
     if (generation !== state.generation) {
       return
     }
     state.isLoadPending = false
+    audio.loop = false
     audio.src = Option.match(maybeBlob, {
       onNone: () => src,
       onSome: blob => {
@@ -231,14 +336,16 @@ export const makeWebOutput = (): AudioOutput => {
       state.knownDurationMs = nowPlaying.knownDurationMs
       state.transport = transport
       state.playWanted = true
-      releaseObjectUrl()
       publishNowPlaying(nowPlaying)
+      clearPosition()
       if (hasSavedCopy(src)) {
         state.isLoadPending = true
         return loadSaved(src, state.generation)
       }
       state.isLoadPending = false
+      audio.loop = false
       audio.src = src
+      releaseObjectUrl()
       return play()
     },
     resume: () => {
@@ -250,11 +357,10 @@ export const makeWebOutput = (): AudioOutput => {
       // NOTE: An element that isn't playing yet (a saved copy still on its
       // way from IndexedDB) fires no pause event, so say it here or the
       // player waits in Loading for good.
-      if (audio.paused) {
+      if (state.isLoadPending || audio.paused) {
         emit({ _tag: 'Paused' })
-      } else {
-        audio.pause()
       }
+      audio.pause()
     },
     seek: (positionMs: number) => {
       audio.currentTime = positionMs / 1000
@@ -269,11 +375,10 @@ export const makeWebOutput = (): AudioOutput => {
       state.generation += 1
       state.playWanted = false
       state.isLoadPending = false
-      audio.pause()
-      audio.removeAttribute('src')
-      audio.load()
+      empty()
       releaseObjectUrl()
       if (hasMediaSession()) {
+        clearPosition()
         navigator.mediaSession.metadata = null
         navigator.mediaSession.playbackState = 'none'
       }

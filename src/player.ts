@@ -183,7 +183,7 @@ const Pause = Command.define('Pause', {
   ),
 })
 
-const StopAudio = Command.define('StopAudio', {
+export const StopAudio = Command.define('StopAudio', {
   messages: [Message.CompletedStopAudio],
   execute: AudioOutput.get.pipe(
     Effect.tap(output => Effect.sync(() => output.stop())),
@@ -416,9 +416,15 @@ export const update = (model: Model, message: Message) =>
       }),
     }),
 
-    AudioStartedPlaying: () => ({
-      model: modifyFields(model, { playback: () => Playback.Playing() }),
-    }),
+    // NOTE: The output's reports can arrive after the player has moved on
+    // (the Android player answers from another thread). A song that reports
+    // playing after Close mustn't bring the player back with nothing in it.
+    AudioStartedPlaying: () =>
+      model.playback._tag === 'Stopped'
+        ? { model }
+        : {
+            model: modifyFields(model, { playback: () => Playback.Playing() }),
+          },
 
     AudioPaused: () =>
       model.playback._tag === 'Stopped'
@@ -427,16 +433,21 @@ export const update = (model: Model, message: Message) =>
             model: modifyFields(model, { playback: () => Playback.Paused() }),
           },
 
+    // NOTE: A song ends only after it has played. An end that arrives while
+    // one is still loading is the song before, finishing just as the fan
+    // tapped Next: moving on again would skip the song they asked for.
     AudioEnded: () =>
-      hasNext(model)
-        ? startTrackAt(model, model.index + 1)
-        : {
-            model: modifyFields(model, {
-              playback: () => Playback.Stopped(),
-              positionMs: () => 0,
-              scrub: () => Scrub.Idle(),
-            }),
-          },
+      model.playback._tag === 'Loading' || model.playback._tag === 'Stopped'
+        ? { model }
+        : hasNext(model)
+          ? startTrackAt(model, model.index + 1)
+          : {
+              model: modifyFields(model, {
+                playback: () => Playback.Stopped(),
+                positionMs: () => 0,
+                scrub: () => Scrub.Idle(),
+              }),
+            },
 
     AudioFailed: () =>
       Array.isReadonlyArrayEmpty(model.queue)
@@ -633,14 +644,29 @@ export const view = Submodel.defineView<Model, Message>((model, h): Html =>
                         [h.Class('truncate text-sm text-deck-ink')],
                         [track.title],
                       ),
-                      h.p(
-                        [
-                          h.Class(
-                            'truncate text-[10px] uppercase tracking-widest text-signal',
+                      // A failure is its own element, so it is announced
+                      // when it appears, and it wraps: the reason is the
+                      // only place the fan learns what went wrong.
+                      model.playback._tag === 'Failed'
+                        ? h.keyed('p')(
+                            'failure',
+                            [
+                              h.Role('alert'),
+                              h.Class(
+                                'text-[10px] uppercase tracking-widest text-signal',
+                              ),
+                            ],
+                            [statusLine(model, track)],
+                          )
+                        : h.keyed('p')(
+                            'status',
+                            [
+                              h.Class(
+                                'truncate text-[10px] uppercase tracking-widest text-signal',
+                              ),
+                            ],
+                            [statusLine(model, track)],
                           ),
-                        ],
-                        [statusLine(model, track)],
-                      ),
                     ],
                   ),
                   h.button(
