@@ -15,7 +15,7 @@ import {
 } from '../derive'
 import { formatBytes, formatDate, plural } from '../format'
 import { Message } from '../message'
-import { Download, type Model } from '../model'
+import { Download } from '../model'
 import {
   followingRouter,
   libraryRouter,
@@ -28,7 +28,12 @@ import { hostOf } from '../shared/origin'
 import { type Collected } from '../shared/shelf'
 import { Tape, parseRef } from '../shared/tapeRef'
 import { cassetteView, deckView, dockView, emptyView, heartButton } from '../ui'
-import { isTapePlaying, tapeTitle, viewContext } from './context'
+import {
+  type PageModel,
+  isTapePlaying,
+  tapeTitle,
+  viewContext,
+} from './context'
 
 type H = HtmlBuilder<Message>
 
@@ -36,7 +41,7 @@ type H = HtmlBuilder<Message>
 
 type ShelfTab = 'Tapes' | 'Following' | 'Library'
 
-const shelfTabs = (active: ShelfTab, model: Model, h: H): Html => {
+const shelfTabs = (active: ShelfTab, model: PageModel, h: H): Html => {
   const { shelf } = viewContext(model)
   const tab = (name: ShelfTab, label: string, count: number, href: string) =>
     h.a(
@@ -63,7 +68,7 @@ const shelfTabs = (active: ShelfTab, model: Model, h: H): Html => {
 
 // DECK
 
-const lockerChip = (model: Model, h: H): Html =>
+const lockerChip = (model: PageModel, h: H): Html =>
   h.a(
     [
       h.Href(lockerRouter()),
@@ -82,7 +87,7 @@ const lockerChip = (model: Model, h: H): Html =>
     ],
   )
 
-const shelfDeck = (model: Model, h: H): Html => {
+const shelfDeck = (model: PageModel, h: H): Html => {
   const { shelf, maybeCurrentTrack, isPlaying } = viewContext(model)
   return deckView(
     [
@@ -156,7 +161,7 @@ const shelfDeck = (model: Model, h: H): Html => {
 
 // TAPES
 
-const tapeCard = (tape: Collected, model: Model, h: H): Html => {
+const tapeCard = (tape: Collected, model: PageModel, h: H): Html => {
   const maybeTape = parseRef(tape.ref)
   const isMix = Option.exists(maybeTape, parsed => parsed._tag === 'Mix')
   const seed = Option.match(maybeTape, {
@@ -169,6 +174,17 @@ const tapeCard = (tape: Collected, model: Model, h: H): Html => {
         Mix: ({ code }) => code,
       }),
   })
+  const kind = Option.match(maybeTape, {
+    onNone: () => 'Tape',
+    onSome: parsed =>
+      Tape.match(parsed, {
+        Album: () => 'Album',
+        Song: () => 'Single',
+        Evolution: () => 'Evolution',
+        Mix: () => 'Mixtape',
+      }),
+  })
+  const isOffline = isSavedOffline(model, tape.ref)
   return h.keyed('li')(
     tape.ref,
     [],
@@ -177,7 +193,9 @@ const tapeCard = (tape: Collected, model: Model, h: H): Html => {
         [
           h.Href(tapeHref(tape.ref)),
           h.Class('tape-card block'),
-          h.AriaLabel(`${tapeTitle(tape)}, ${tape.artist}`),
+          h.AriaLabel(
+            `${tapeTitle(tape)}, ${tape.artist}, ${kind}${isOffline ? ', saved offline' : ''}`,
+          ),
         ],
         [
           cassetteView(
@@ -192,19 +210,10 @@ const tapeCard = (tape: Collected, model: Model, h: H): Html => {
           h.p(
             [h.Class('truncate text-xs text-ink-soft')],
             [
-              `${isSavedOffline(model, tape.ref) ? '⤓ ' : ''}${tape.artist} · ${Option.match(
-                maybeTape,
-                {
-                  onNone: () => 'Tape',
-                  onSome: parsed =>
-                    Tape.match(parsed, {
-                      Album: () => 'Album',
-                      Song: () => 'Single',
-                      Evolution: () => 'Evolution',
-                      Mix: () => 'Mixtape',
-                    }),
-                },
-              )}`,
+              isOffline
+                ? h.span([h.Title('Saved on this device')], ['⤓ '])
+                : h.empty,
+              `${tape.artist} · ${kind}`,
             ],
           ),
         ],
@@ -213,7 +222,7 @@ const tapeCard = (tape: Collected, model: Model, h: H): Html => {
   )
 }
 
-const isSavedOffline = (model: Model, ref: string): boolean =>
+const isSavedOffline = (model: PageModel, ref: string): boolean =>
   Option.exists(
     Record.get(model.downloads, ref),
     download => download._tag === 'Saved',
@@ -229,7 +238,10 @@ const downloadStatus = (download: Download): string =>
     Failed: ({ done, tracks }) => `Stopped at ${done}/${tracks.length}`,
   })
 
-const offlinePanel = (model: Model, h: H): Html =>
+const downloadTitle = (download: Download): string =>
+  download.title === '' ? 'Untitled' : download.title
+
+const offlinePanel = (model: PageModel, h: H): Html =>
   Array.match(Record.toEntries(model.downloads), {
     onEmpty: () => h.empty,
     onNonEmpty: entries => {
@@ -239,14 +251,14 @@ const offlinePanel = (model: Model, h: H): Html =>
         (sum, [, download]) => sum + download.bytes,
       )
       return h.section(
-        [h.Class('mt-8'), h.AriaLabel('Saved on this device')],
+        [h.Class('mt-8'), h.AriaLabel('On this device')],
         [
           h.div(
             [h.Class('flex items-baseline justify-between gap-3 px-1')],
             [
               h.h2([h.Class('label')], ['On this device']),
               h.p(
-                [h.Class('font-mono text-[11px] text-ink-faint')],
+                [h.Class('font-mono text-[11px] text-ink-soft')],
                 [`${formatBytes(totalBytes)} · plays offline`],
               ),
             ],
@@ -263,12 +275,12 @@ const offlinePanel = (model: Model, h: H): Html =>
                     [
                       h.p(
                         [h.Class('truncate text-sm font-medium')],
-                        [download.title === '' ? 'Untitled' : download.title],
+                        [downloadTitle(download)],
                       ),
                       h.p(
                         [
                           h.Class(
-                            'truncate font-mono text-[11px] text-ink-faint',
+                            'truncate font-mono text-[11px] text-ink-soft',
                           ),
                         ],
                         [`${download.artist} · ${downloadStatus(download)}`],
@@ -278,8 +290,12 @@ const offlinePanel = (model: Model, h: H): Html =>
                   h.button(
                     [
                       h.Type('button'),
-                      h.Class('chip shrink-0 hover:text-signal'),
-                      h.AriaLabel(`Remove ${download.title} from this device`),
+                      h.Class('chip tap shrink-0 hover:text-signal-ink'),
+                      h.AriaLabel(
+                        download._tag === 'Saving'
+                          ? `Cancel saving ${downloadTitle(download)}`
+                          : `Remove ${downloadTitle(download)} from this device`,
+                      ),
                       h.OnClick(Message.ClickedRemoveOffline({ ref })),
                     ],
                     [download._tag === 'Saving' ? 'Cancel' : 'Remove'],
@@ -293,7 +309,7 @@ const offlinePanel = (model: Model, h: H): Html =>
     },
   })
 
-export const shelfView = (model: Model, h: H): Html => {
+export const shelfView = (model: PageModel, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
   return h.div(
     [h.Class('flex flex-1 flex-col')],
@@ -339,7 +355,7 @@ export const shelfView = (model: Model, h: H): Html => {
 
 // FOLLOWING
 
-const siteStatus = (model: Model, origin: string): string =>
+const siteStatus = (model: PageModel, origin: string): string =>
   Option.match(Record.get(model.sites, origin), {
     onNone: () => '',
     onSome: data =>
@@ -354,7 +370,7 @@ const siteStatus = (model: Model, origin: string): string =>
   })
 
 export const followingView = (
-  model: Model,
+  model: PageModel,
   input: string,
   maybeError: Option.Option<string>,
   h: H,
@@ -481,7 +497,7 @@ export const followingView = (
 
 // LIBRARY
 
-export const libraryView = (model: Model, h: H): Html => {
+export const libraryView = (model: PageModel, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
   const pointers = libraryPointers(shelf)
   const savedCopies = savedSongs(model.downloads)

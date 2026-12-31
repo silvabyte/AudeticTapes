@@ -16,7 +16,7 @@ import {
 } from '../derive'
 import { formatDate, plural } from '../format'
 import { Message } from '../message'
-import { type LinkShare, type Model } from '../model'
+import { type LinkShare } from '../model'
 import { libraryRouter, mixEditorRouter, tapeHref } from '../route'
 import {
   MAX_CURATOR_LENGTH,
@@ -34,7 +34,7 @@ import {
   emptyView,
   sectionTitle,
 } from '../ui'
-import { viewContext } from './context'
+import { type PageModel, viewContext } from './context'
 import { sharePanel } from './tape'
 
 type H = HtmlBuilder<Message>
@@ -68,7 +68,7 @@ const mixCard = (
     ],
   )
 
-export const mixesView = (model: Model, h: H): Html => {
+export const mixesView = (model: PageModel, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
   const own = Array.getSomes(
     Array.map(shelf.mixes, ownMix =>
@@ -191,7 +191,7 @@ export const mixesView = (model: Model, h: H): Html => {
 // EDITOR
 
 const entryRow = (
-  model: Model,
+  model: PageModel,
   saved: SavedSongs,
   pointer: SongPointer,
   index: number,
@@ -260,7 +260,7 @@ const entryRow = (
 }
 
 export const mixEditorView = (
-  model: Model,
+  model: PageModel,
   maybeMixId: Option.Option<string>,
   draft: Mix,
   isDirty: boolean,

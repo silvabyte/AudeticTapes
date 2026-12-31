@@ -33,7 +33,7 @@ import {
   plural,
 } from '../format'
 import { Message } from '../message'
-import { Download, LinkShare, type Model } from '../model'
+import { Download, LinkShare } from '../model'
 import { type Track } from '../player'
 import { mixLinkHref, shelfRouter, siteHref } from '../route'
 import { type Mix, fromCode } from '../shared/mix'
@@ -48,7 +48,7 @@ import {
   takeAudioUrl,
 } from '../site'
 import { dockView, emptyView, qrView } from '../ui'
-import { viewContext } from './context'
+import { type PageModel, viewContext } from './context'
 
 type H = HtmlBuilder<Message>
 
@@ -78,7 +78,7 @@ const jcardView = (
   header: ReadonlyArray<Html>,
   rows: ReadonlyArray<CardRow>,
   queue: ReadonlyArray<Track>,
-  model: Model,
+  model: PageModel,
   h: H,
 ): Html => {
   const { maybeCurrentTrack, isPlaying } = viewContext(model)
@@ -118,6 +118,7 @@ const jcardView = (
                         'group flex w-full items-center gap-3 py-2 text-left disabled:opacity-50',
                       ),
                       h.Disabled(!row.isPlayable || Option.isNone(startIndex)),
+                      ...(isNow ? [h.AriaCurrent('true')] : []),
                       h.OnClick(
                         Message.ClickedPlay({
                           queue,
@@ -131,6 +132,7 @@ const jcardView = (
                           h.Class(
                             `w-6 font-mono text-xs ${isNow ? 'text-signal' : 'text-ink-faint'}`,
                           ),
+                          h.AriaHidden(true),
                         ],
                         [isNow ? '▶' : indexLabel(index)],
                       ),
@@ -206,7 +208,7 @@ const cardHeader = (
 
 // `canCollect` false: the tape isn't known well enough to collect yet.
 const collectToggle = (
-  model: Model,
+  model: PageModel,
   snapshot: TapeSnapshot,
   h: H,
   canCollect = true,
@@ -244,7 +246,7 @@ const playButton = (
     [label],
   )
 
-const collectedDate = (model: Model, snapshot: TapeSnapshot): string =>
+const collectedDate = (model: PageModel, snapshot: TapeSnapshot): string =>
   Option.match(
     Array.findFirst(
       viewContext(model).shelf.tapes,
@@ -256,7 +258,7 @@ const collectedDate = (model: Model, snapshot: TapeSnapshot): string =>
     },
   )
 
-const siteState = (model: Model, origin: string, h: H): Html =>
+const siteState = (model: PageModel, origin: string, h: H): Html =>
   Option.match(Record.get(model.sites, origin), {
     onNone: () => h.empty,
     onSome: data =>
@@ -292,83 +294,123 @@ const siteState = (model: Model, origin: string, h: H): Html =>
 const savedTracks = (download: Download): ReadonlyArray<Track> =>
   download.tracks
 
-const offlineControl = (
-  model: Model,
+// One status line and one button, in every state: the button stays the same
+// element while its job changes (Save, cancel, Retry, Remove), so the fan's
+// focus stays on it, and the status line tells a screen reader when the tape
+// is saved.
+//
+// NOTE: The button's parts are worked out as data and it is built in one
+// place. Foldkit never patches an element built by one function into one
+// built by another, so a button per state would be a new element each time
+// and drop the focus.
+interface OfflineButton {
+  readonly text: string
+  readonly className: string
+  readonly maybeName: Option.Option<string>
+  readonly maybeTitle: Option.Option<string>
+  readonly isDisabled: boolean
+  readonly message: Message
+}
+
+const OFFLINE_CHIP = 'chip tap shrink-0'
+
+const offlineButton = (
+  maybeDownload: Option.Option<Download>,
   snapshot: TapeSnapshot,
   queue: ReadonlyArray<Track>,
-  h: H,
-): Html =>
-  Option.match(Record.get(model.downloads, snapshot.ref), {
-    onNone: () =>
-      h.button(
-        [
-          h.Type('button'),
-          h.Class('chip shrink-0 text-ink hover:text-signal'),
-          h.Title('Keep this tape on this device to play without a connection'),
-          h.Disabled(Array.isReadonlyArrayEmpty(queue)),
-          h.OnClick(
-            Message.ClickedSaveOffline({
-              ref: snapshot.ref,
-              title: snapshot.title,
-              artist: snapshot.artist,
-              tracks: queue,
-            }),
-          ),
-        ],
-        ['⤓ Save offline'],
+): OfflineButton =>
+  Option.match(maybeDownload, {
+    onNone: (): OfflineButton => ({
+      text: '⤓ Save offline',
+      className: `${OFFLINE_CHIP} text-ink hover:text-signal-ink`,
+      maybeName: Option.none(),
+      maybeTitle: Option.some(
+        'Keep this tape on this device to play without a connection',
       ),
+      isDisabled: Array.isReadonlyArrayEmpty(queue),
+      message: Message.ClickedSaveOffline({
+        ref: snapshot.ref,
+        title: snapshot.title,
+        artist: snapshot.artist,
+        tracks: queue,
+      }),
+    }),
     onSome: download =>
-      Download.match(download, {
-        Saving: ({ done, tracks }) =>
-          h.button(
-            [
-              h.Type('button'),
-              h.Class('chip shrink-0 text-signal'),
-              h.AriaLabel(
-                `Saving ${done} of ${tracks.length} songs. Tap to cancel.`,
-              ),
-              h.OnClick(Message.ClickedRemoveOffline({ ref: snapshot.ref })),
-            ],
-            [`⤓ ${done}/${tracks.length} · ✕`],
+      Download.match<OfflineButton>(download, {
+        Saving: ({ done, tracks }) => ({
+          text: `⤓ ${done}/${tracks.length} · ✕`,
+          className: `${OFFLINE_CHIP} text-signal-ink`,
+          maybeName: Option.some(
+            `Cancel saving. ${done} of ${tracks.length} songs saved so far.`,
           ),
-        Saved: ({ bytes }) =>
-          h.div(
-            [h.Class('flex shrink-0 flex-col items-end gap-1')],
-            [
-              h.span(
-                [
-                  h.Class('chip text-go'),
-                  h.Title('Plays without a connection'),
-                ],
-                [`✓ Offline · ${formatBytes(bytes)}`],
-              ),
-              h.button(
-                [
-                  h.Type('button'),
-                  h.Class(
-                    'font-mono text-[10px] uppercase tracking-widest text-ink-faint hover:text-signal',
-                  ),
-                  h.OnClick(
-                    Message.ClickedRemoveOffline({ ref: snapshot.ref }),
-                  ),
-                ],
-                ['Remove download'],
-              ),
-            ],
+          maybeTitle: Option.none(),
+          isDisabled: false,
+          message: Message.ClickedRemoveOffline({ ref: snapshot.ref }),
+        }),
+        Saved: () => ({
+          text: 'Remove download',
+          className:
+            'tap font-mono text-[10px] uppercase tracking-widest text-ink-soft hover:text-signal-ink',
+          maybeName: Option.none(),
+          maybeTitle: Option.none(),
+          isDisabled: false,
+          message: Message.ClickedRemoveOffline({ ref: snapshot.ref }),
+        }),
+        Failed: ({ done, tracks }) => ({
+          text: `↻ Retry ${done}/${tracks.length}`,
+          className: `${OFFLINE_CHIP} text-signal-ink`,
+          maybeName: Option.some(
+            `Retry saving. ${done} of ${tracks.length} songs saved so far.`,
           ),
-        Failed: ({ done, tracks }) =>
-          h.button(
-            [
-              h.Type('button'),
-              h.Class('chip shrink-0 text-signal'),
-              h.OnClick(Message.ClickedRetrySave({ ref: snapshot.ref })),
-            ],
-            [`↻ Retry ${done}/${tracks.length}`],
-          ),
+          maybeTitle: Option.none(),
+          isDisabled: false,
+          message: Message.ClickedRetrySave({ ref: snapshot.ref }),
+        }),
       }),
   })
 
-const offlineNote = (model: Model, ref: string, h: H): Html =>
+const offlineControl = (
+  model: PageModel,
+  snapshot: TapeSnapshot,
+  queue: ReadonlyArray<Track>,
+  h: H,
+): Html => {
+  const maybeDownload = Record.get(model.downloads, snapshot.ref)
+  const status = Option.match(maybeDownload, {
+    onNone: () => '',
+    onSome: download =>
+      download._tag === 'Saved'
+        ? `✓ Offline · ${formatBytes(download.bytes)}`
+        : '',
+  })
+  const button = offlineButton(maybeDownload, snapshot, queue)
+  return h.div(
+    [h.Class('flex shrink-0 flex-col items-end gap-1')],
+    [
+      h.span(
+        [
+          h.Role('status'),
+          h.Class('chip text-go-ink empty:hidden'),
+          h.Title(status === '' ? '' : 'Plays without a connection'),
+        ],
+        [status],
+      ),
+      h.button(
+        [
+          h.Type('button'),
+          h.Class(button.className),
+          h.Title(Option.getOrElse(button.maybeTitle, () => '')),
+          h.AriaLabel(Option.getOrElse(button.maybeName, () => button.text)),
+          h.Disabled(button.isDisabled),
+          h.OnClick(button.message),
+        ],
+        [button.text],
+      ),
+    ],
+  )
+}
+
+const offlineNote = (model: PageModel, ref: string, h: H): Html =>
   Option.match(Record.get(model.downloads, ref), {
     onNone: () => h.empty,
     onSome: download =>
@@ -377,7 +419,7 @@ const offlineNote = (model: Model, ref: string, h: H): Html =>
         Saved: () => h.empty,
         Failed: ({ reason }) =>
           h.p(
-            [h.Role('alert'), h.Class('mt-2 text-xs text-signal')],
+            [h.Role('alert'), h.Class('mt-2 text-xs text-signal-ink')],
             [`Saving stopped: ${reason}`],
           ),
       }),
@@ -473,7 +515,7 @@ const isEvolutionKnown = (
   Option.isSome(Option.flatMap(maybeSite, site => findTrack(site, tape.songId)))
 
 const artistTapeView = (
-  model: Model,
+  model: PageModel,
   tape: Tape,
   origin: string,
   h: H,
@@ -744,7 +786,7 @@ export const sharePanel = (
   )
 }
 
-export const mixRows = (model: Model, mix: Mix): ReadonlyArray<CardRow> => {
+export const mixRows = (model: PageModel, mix: Mix): ReadonlyArray<CardRow> => {
   const saved = savedSongs(model.downloads)
   return Array.map(mixPointers(mix), (pointer, index) => {
     const state = pointerState(model.sites, pointer)
@@ -773,7 +815,7 @@ export const mixRows = (model: Model, mix: Mix): ReadonlyArray<CardRow> => {
 }
 
 export const mixCardView = (
-  model: Model,
+  model: PageModel,
   code: string,
   mix: Mix,
   share: LinkShare,
@@ -793,21 +835,24 @@ export const mixCardView = (
         code,
         true,
         `Mixtape · ${snapshot.title}`,
-        cardHeader(
-          `Mixtape · ${plural(mix.entries.length, 'song', 'songs')}`,
-          snapshot.title,
-          h.p(
-            [h.Class('mt-1 text-sm text-ink-soft')],
-            [
-              mix.curator === '' ? 'A mixtape' : `Mixed by ${mix.curator}`,
-              Array.isReadonlyArrayEmpty(mix.passedBy)
-                ? ''
-                : ` · passed on by ${Array.join(mix.passedBy, ' → ')}`,
-            ],
+        [
+          ...cardHeader(
+            `Mixtape · ${plural(mix.entries.length, 'song', 'songs')}`,
+            snapshot.title,
+            h.p(
+              [h.Class('mt-1 text-sm text-ink-soft')],
+              [
+                mix.curator === '' ? 'A mixtape' : `Mixed by ${mix.curator}`,
+                Array.isReadonlyArrayEmpty(mix.passedBy)
+                  ? ''
+                  : ` · passed on by ${Array.join(mix.passedBy, ' → ')}`,
+              ],
+            ),
+            offlineControl(model, snapshot, queue, h),
+            h,
           ),
-          offlineControl(model, snapshot, queue, h),
-          h,
-        ),
+          offlineNote(model, snapshot.ref, h),
+        ],
         mixRows(model, mix),
         queue,
         model,
@@ -835,7 +880,7 @@ export const mixCardView = (
   )
 }
 
-export const tapeView = (model: Model, tape: Tape, h: H): Html =>
+export const tapeView = (model: PageModel, tape: Tape, h: H): Html =>
   Tape.match(tape, {
     Album: ({ origin }) => artistTapeView(model, tape, origin, h),
     Song: ({ origin }) => artistTapeView(model, tape, origin, h),

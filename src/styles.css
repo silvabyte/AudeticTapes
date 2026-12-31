@@ -13,6 +13,9 @@
   --color-ink-faint: #958b80;
   --color-signal: #ff4d00;
   --color-signal-dark: color-mix(in srgb, var(--color-signal) 85%, black);
+  /* Signal and go, dark enough for small text on paper (4.5:1 or better). */
+  --color-signal-ink: #b83800;
+  --color-go-ink: #17703f;
   --color-deck: #15130f;
   --color-deck-ink: #f3ede1;
   --color-deck-dim: #7d7468;
@@ -196,6 +199,17 @@
     letter-spacing: 0.12em;
     text-transform: uppercase;
     border: 1px solid currentColor;
+  }
+
+  /* A small control with a thumb-sized touch area around it. */
+  .tap {
+    position: relative;
+  }
+
+  .tap::after {
+    content: '';
+    position: absolute;
+    inset: -0.75rem -0.25rem;
   }
 
   /* A cassette on the shelf: the shell colour comes from --shell (a hue). */

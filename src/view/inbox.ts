@@ -13,13 +13,12 @@ import {
 } from '../derive'
 import { formatDate, plural } from '../format'
 import { Message } from '../message'
-import { type Model } from '../model'
 import { followingRouter, siteHref, tapeHref } from '../route'
 import { hostOf } from '../shared/origin'
 import { Tape, toRef } from '../shared/tapeRef'
 import { findTrack, takeAudioUrl } from '../site'
 import { deckView, dockView, emptyView, sectionTitle } from '../ui'
-import { isSongPlaying, viewContext } from './context'
+import { type PageModel, isSongPlaying, viewContext } from './context'
 
 type H = HtmlBuilder<Message>
 
@@ -30,7 +29,7 @@ const itemKey = (item: InboxItem): string =>
   })
 
 // A new Evolution take plays from that take on through the rest of the tape.
-const itemQueue = (model: Model, item: InboxItem) =>
+const itemQueue = (model: PageModel, item: InboxItem) =>
   Option.match(loadedSite(model.sites, item.origin), {
     onNone: () => ({ queue: [], startIndex: 0 }),
     onSome: site =>
@@ -57,7 +56,7 @@ const itemQueue = (model: Model, item: InboxItem) =>
       }),
   })
 
-const playButton = (model: Model, item: InboxItem, h: H): Html => {
+const playButton = (model: PageModel, item: InboxItem, h: H): Html => {
   const { queue, startIndex } = itemQueue(model, item)
   const isNowPlaying =
     Option.isNone(item.maybeTake) &&
@@ -69,7 +68,9 @@ const playButton = (model: Model, item: InboxItem, h: H): Html => {
           h.Class(
             `key size-10 shrink-0 px-0 ${isNowPlaying ? 'key-signal' : ''}`,
           ),
-          h.AriaLabel(`Play ${item.title}`),
+          h.AriaLabel(
+            isNowPlaying ? `Now playing: ${item.title}` : `Play ${item.title}`,
+          ),
           h.OnClick(Message.ClickedPlay({ queue, startIndex })),
         ],
         [isNowPlaying ? '♪' : '▶'],
@@ -86,7 +87,7 @@ const itemHref = (item: InboxItem): string =>
       ),
   })
 
-const itemRow = (model: Model, item: InboxItem, h: H): Html =>
+const itemRow = (model: PageModel, item: InboxItem, h: H): Html =>
   h.keyed('li')(
     itemKey(item),
     [h.Class('flex items-center gap-3 py-2.5')],
@@ -128,13 +129,17 @@ const itemRow = (model: Model, item: InboxItem, h: H): Html =>
     ],
   )
 
-const itemList = (model: Model, items: ReadonlyArray<InboxItem>, h: H): Html =>
+const itemList = (
+  model: PageModel,
+  items: ReadonlyArray<InboxItem>,
+  h: H,
+): Html =>
   h.ul(
     [h.Class('panel divide-y divide-paper-dark/70 px-3')],
     Array.map(items, item => itemRow(model, item, h)),
   )
 
-export const inboxView = (model: Model, h: H): Html => {
+export const inboxView = (model: PageModel, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
   const items = inboxItems(shelf, model.sites)
   const released = Array.filter(items, item => item.kind !== 'ComingSoon')

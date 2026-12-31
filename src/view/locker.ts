@@ -7,10 +7,10 @@ import { Html, HtmlBuilder } from 'foldkit/html'
 
 import { formatBytes, formatDateTime, plural } from '../format'
 import { Message } from '../message'
-import { type LockerFlow, LockerStatus, type Model, SyncState } from '../model'
+import { type LockerFlow, LockerStatus, SyncState } from '../model'
 import { MAX_LOCKER_BYTES } from '../shared/locker'
 import { deckView, dockView, qrView, sectionTitle } from '../ui'
-import { viewContext } from './context'
+import { type PageModel, viewContext } from './context'
 
 type H = HtmlBuilder<Message>
 
@@ -38,7 +38,7 @@ const flowBanner = (flow: LockerFlow, h: H): Html => {
   return h.empty
 }
 
-const confirmPairing = (model: Model, h: H): Html =>
+const confirmPairing = (model: PageModel, h: H): Html =>
   h.section(
     [h.Class('panel mt-4 flex flex-col gap-3 p-4')],
     [
@@ -131,7 +131,7 @@ const revealed = (pairingUrl: string, recoveryCode: string, h: H): Html =>
 
 // OFF: this device keeps its shelf to itself.
 
-const offView = (model: Model, codeInput: string, h: H): Html =>
+const offView = (model: PageModel, codeInput: string, h: H): Html =>
   h.div(
     [h.Class('flex flex-col')],
     [
@@ -227,7 +227,7 @@ const syncLine = (
   })
 
 const linkedView = (
-  model: Model,
+  model: PageModel,
   locker: Extract<LockerStatus, { _tag: 'Linked' }>,
   flow: LockerFlow,
   h: H,
@@ -333,7 +333,7 @@ const linkedView = (
 // PAGE
 
 export const lockerView = (
-  model: Model,
+  model: PageModel,
   flow: LockerFlow,
   codeInput: string,
   h: H,

@@ -2,7 +2,7 @@
 // and the player bar.
 
 import { Match } from 'effect'
-import { Document, Html, HtmlBuilder } from 'foldkit/html'
+import { Document, Html, HtmlBuilder, createLazy } from 'foldkit/html'
 
 import { unreadCount } from '../derive'
 import { Message } from '../message'
@@ -16,7 +16,7 @@ import {
   shelfRouter,
 } from '../route'
 import { noticeView } from '../ui'
-import { viewContext } from './context'
+import { type PageModel, viewContext } from './context'
 import { exploreView } from './explore'
 import { inboxView } from './inbox'
 import { lockerView } from './locker'
@@ -149,7 +149,7 @@ const startingView = (h: H): Html =>
     ['Rewinding…'],
   )
 
-const pageView = (model: Model, h: H): Html =>
+const pageView = (model: PageModel, h: H): Html =>
   Page.match(model.page, {
     Starting: () => startingView(h),
     Shelf: () => shelfView(model, h),
@@ -199,6 +199,38 @@ const pageTitle = (model: Model): string =>
     }),
   )
 
+// A playing song reports its position several times a second, and every
+// report renders the app again. The page reads none of it, so it is kept and
+// only drawn again when something it reads has changed.
+const lazyPage = createLazy()
+
+const pageFromParts = (
+  page: PageModel['page'],
+  ops: PageModel['ops'],
+  isStorageDurable: PageModel['isStorageDurable'],
+  locker: PageModel['locker'],
+  sites: PageModel['sites'],
+  cards: PageModel['cards'],
+  downloads: PageModel['downloads'],
+  queue: PageModel['player']['queue'],
+  index: PageModel['player']['index'],
+  playback: PageModel['player']['playback'],
+  h: H,
+): Html =>
+  pageView(
+    {
+      page,
+      ops,
+      isStorageDurable,
+      locker,
+      sites,
+      cards,
+      downloads,
+      player: { queue, index, playback },
+    },
+    h,
+  )
+
 // VIEW
 
 export const view = (model: Model, h: H): Document => {
@@ -220,7 +252,21 @@ export const view = (model: Model, h: H): Document => {
               }`,
             ),
           ],
-          [pageView(model, h)],
+          [
+            lazyPage(pageFromParts, [
+              model.page,
+              model.ops,
+              model.isStorageDurable,
+              model.locker,
+              model.sites,
+              model.cards,
+              model.downloads,
+              model.player.queue,
+              model.player.index,
+              model.player.playback,
+              h,
+            ]),
+          ],
         ),
         h.submodel({
           slotId: 'player',

@@ -8,16 +8,15 @@ import { Html, HtmlBuilder } from 'foldkit/html'
 import { type ExploreSite, exploreSites, loadedSite } from '../derive'
 import { plural } from '../format'
 import { Message } from '../message'
-import { type Model } from '../model'
 import { followingRouter, siteHref } from '../route'
 import { hostOf } from '../shared/origin'
 import { isFollowing } from '../shared/shelf'
 import { deckView, dockView, emptyView, sectionTitle } from '../ui'
-import { viewContext } from './context'
+import { type PageModel, viewContext } from './context'
 
 type H = HtmlBuilder<Message>
 
-const nameOf = (model: Model, origin: string): string => {
+const nameOf = (model: PageModel, origin: string): string => {
   const { shelf } = viewContext(model)
   return Option.getOrElse(
     Option.firstSomeOf([
@@ -35,16 +34,12 @@ const nameOf = (model: Model, origin: string): string => {
   )
 }
 
-const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
+const siteRow = (model: PageModel, site: ExploreSite, h: H): Html => {
   const { shelf } = viewContext(model)
   const followed = isFollowing(shelf, site.origin)
   return h.keyed('li')(
     site.origin,
-    [
-      h.Class(
-        `flex items-center gap-3 py-2.5 ${site.status === 'Unreachable' ? 'opacity-60' : ''}`,
-      ),
-    ],
+    [h.Class('flex items-center gap-3 py-2.5')],
     [
       h.a(
         [h.Href(siteHref(site.origin)), h.Class('min-w-0 flex-1')],
@@ -52,11 +47,18 @@ const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
           h.p(
             [h.Class('flex items-center gap-2')],
             [
-              h.span([h.Class('truncate font-medium')], [site.name]),
+              h.span(
+                [
+                  h.Class(
+                    `truncate font-medium ${site.status === 'Unreachable' ? 'text-ink-soft' : ''}`,
+                  ),
+                ],
+                [site.name],
+              ),
               site.isMutual
                 ? h.span(
                     [
-                      h.Class('chip shrink-0 text-go'),
+                      h.Class('chip shrink-0 text-go-ink'),
                       h.Title('They list each other as friends'),
                     ],
                     ['⇄ Mutual'],
@@ -68,7 +70,7 @@ const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
             ? h.empty
             : h.p([h.Class('truncate text-xs text-ink-soft')], [site.tagline]),
           h.p(
-            [h.Class('truncate font-mono text-[11px] text-ink-faint')],
+            [h.Class('truncate font-mono text-[11px] text-ink-soft')],
             [
               `${hostOf(site.origin)} · via ${Array.join(
                 Array.map(site.via, origin => nameOf(model, origin)),
@@ -109,7 +111,7 @@ const siteRow = (model: Model, site: ExploreSite, h: H): Html => {
 }
 
 const hopSection = (
-  model: Model,
+  model: PageModel,
   title: string,
   sites: ReadonlyArray<ExploreSite>,
   h: H,
@@ -129,7 +131,7 @@ const hopSection = (
       ),
   })
 
-export const exploreView = (model: Model, h: H): Html => {
+export const exploreView = (model: PageModel, h: H): Html => {
   const { shelf, isPlayerActive } = viewContext(model)
   const sites = exploreSites(shelf, model.sites, model.cards)
   const hopOne = Array.filter(sites, site => site.hop === 1)
@@ -144,7 +146,7 @@ export const exploreView = (model: Model, h: H): Html => {
         [
           h.p([h.Class('label')], ['Explore']),
           h.p(
-            [h.Class('mt-1 text-lg text-deck-ink')],
+            [h.Class('mt-1 text-lg text-deck-ink'), h.AriaLive('polite')],
             [
               `${plural(sites.length, 'friend', 'friends')}${
                 reading > 0 ? ` · reading ${reading}…` : ''

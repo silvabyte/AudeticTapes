@@ -14,7 +14,6 @@ import {
 } from '../derive'
 import { formatDuration, indexLabel, plural } from '../format'
 import { Message } from '../message'
-import { type Model } from '../model'
 import { followingRouter, siteHref, tapeHref } from '../route'
 import { hostOf } from '../shared/origin'
 import { isCollected, isFollowing, isSaved } from '../shared/shelf'
@@ -36,12 +35,12 @@ import {
   sectionTitle,
   siteDataView,
 } from '../ui'
-import { isSongPlaying, viewContext } from './context'
+import { type PageModel, isSongPlaying, viewContext } from './context'
 
 type H = HtmlBuilder<Message>
 
 const collectButton = (
-  model: Model,
+  model: PageModel,
   snapshot: ReturnType<typeof albumTape>,
   label: string,
   h: H,
@@ -67,19 +66,19 @@ const evolutionChip = (site: Site, track: SiteTrack, h: H): Html =>
   h.a(
     [
       h.Href(tapeHref(evolutionTape(site, track).ref)),
-      h.Class('chip shrink-0 text-signal hover:bg-signal/10'),
+      h.Class('chip tap shrink-0 text-signal-ink hover:bg-signal/10'),
       h.Title(
         `${plural(track.evolution.length, 'take', 'takes')} of ${track.title}, as the artist shared them`,
       ),
       h.AriaLabel(
-        `Evolution: ${plural(track.evolution.length, 'take', 'takes')}`,
+        `EVO ${track.evolution.length}: the Evolution of ${track.title}, ${plural(track.evolution.length, 'take', 'takes')}`,
       ),
     ],
     [`EVO ${track.evolution.length}`],
   )
 
 const trackRow = (
-  model: Model,
+  model: PageModel,
   site: Site,
   track: SiteTrack,
   index: number,
@@ -125,9 +124,13 @@ const trackRow = (
                   h.Class(
                     `w-6 font-mono text-xs ${isNowPlaying ? 'text-signal' : 'text-ink-faint group-hover:text-signal'}`,
                   ),
+                  h.AriaHidden(true),
                 ],
                 [isNowPlaying ? '▶' : indexLabel(index)],
               ),
+              isNowPlaying
+                ? h.span([h.Class('sr-only')], ['Now playing: '])
+                : h.empty,
               h.span(
                 [h.Class('flex-1 truncate group-hover:text-signal')],
                 [track.title],
@@ -181,7 +184,7 @@ const trackRow = (
 }
 
 const albumSection = (
-  model: Model,
+  model: PageModel,
   site: Site,
   album: SiteAlbum,
   maybeLinkedSongId: Option.Option<string>,
@@ -222,7 +225,7 @@ const albumSection = (
 }
 
 const linkedSongCard = (
-  model: Model,
+  model: PageModel,
   site: Site,
   songId: string,
   h: H,
@@ -286,7 +289,7 @@ const linkedSongCard = (
 }
 
 const siteBody = (
-  model: Model,
+  model: PageModel,
   site: Site,
   maybeLinkedSongId: Option.Option<string>,
   h: H,
@@ -377,7 +380,7 @@ const siteBody = (
   )
 }
 
-const siteDeck = (model: Model, origin: string, h: H): Html =>
+const siteDeck = (model: PageModel, origin: string, h: H): Html =>
   Option.match(
     Option.flatMap(Record.get(model.sites, origin), data =>
       data._tag === 'Success' ? Option.some(data.data) : Option.none(),
@@ -448,7 +451,7 @@ const siteDeck = (model: Model, origin: string, h: H): Html =>
   )
 
 export const siteView = (
-  model: Model,
+  model: PageModel,
   origin: string,
   maybeLinkedSongId: Option.Option<string>,
   h: H,
