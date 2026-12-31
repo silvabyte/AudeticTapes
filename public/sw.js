@@ -13,21 +13,73 @@ const SHELL = [
   '/icons/icon-192.png',
 ]
 
-// The page and the scripts and styles it names. On a fan's first visit those
-// load before this worker is in charge, so it fetches them itself: one visit
-// is enough to open Tapes offline.
-const cacheApp = async () => {
-  const cache = await caches.open(CACHE)
-  const page = await fetch('/', { cache: 'no-cache' })
-  if (!page.ok) {
-    throw new Error(`The app answered ${page.status}`)
+const isPage = response =>
+  response.ok &&
+  (response.headers.get('content-type') ?? '').includes('text/html')
+
+// An unknown path gets the page (the routes are client-side), so a script
+// that has since been replaced answers 200 with HTML. That is not the script.
+const fetchAsset = async path => {
+  const response = await fetch(path)
+  if (!response.ok || isPage(response)) {
+    throw new Error(`${path} answered ${response.status}`)
   }
+  return response
+}
+
+// Keeps `page` (the app's HTML) as the one to open offline, with the scripts
+// and styles it names. The page is swapped in last, once everything it needs
+// is here: a release that only half arrives on a bad connection leaves the
+// complete one before it in place. Files of older releases are then let go,
+// so they don't eat into the room for saved songs.
+const keepApp = async page => {
+  if (!isPage(page)) {
+    return
+  }
+  const cache = await caches.open(CACHE)
   const html = await page.clone().text()
   const assets = [...html.matchAll(/(?:src|href)="(\/assets\/[^"]+)"/g)].map(
     ([, path]) => path,
   )
-  await cache.addAll([...SHELL, ...assets])
+  if (assets.length === 0) {
+    return
+  }
+  const fetched = await Promise.all(
+    assets.map(async path => {
+      if (await cache.match(path, { ignoreVary: true })) {
+        return false
+      }
+      await cache.put(path, await fetchAsset(path))
+      return true
+    }),
+  )
   await cache.put('/', page)
+  // NOTE: Only a new release clears out the files before it. Files the page
+  // doesn't name (parts the app loads later) belong to the release that
+  // fetched them, and stay until the next one.
+  if (!fetched.includes(true)) {
+    return
+  }
+  const kept = await cache.keys()
+  await Promise.all(
+    kept
+      .map(request => new URL(request.url).pathname)
+      .filter(path => path.startsWith('/assets/') && !assets.includes(path))
+      .map(path => cache.delete(path, { ignoreVary: true })),
+  )
+}
+
+// On a fan's first visit the page and its files load before this worker is
+// in charge, so it fetches them itself: one visit is enough to open Tapes
+// offline.
+const cacheApp = async () => {
+  const cache = await caches.open(CACHE)
+  const page = await fetch('/', { cache: 'no-cache' })
+  if (!isPage(page)) {
+    throw new Error(`The app answered ${page.status}`)
+  }
+  await cache.addAll(SHELL)
+  await keepApp(page)
 }
 
 self.addEventListener('install', event => {
@@ -68,9 +120,14 @@ self.addEventListener('fetch', event => {
     event.respondWith(
       fetch(request)
         .then(response => {
-          if (response.ok) {
-            const copy = response.clone()
-            caches.open(CACHE).then(cache => cache.put('/', copy))
+          // NOTE: A release that can't be kept whole isn't kept at all; the
+          // next visit tries again.
+          const kept = keepApp(response.clone()).catch(() => undefined)
+          try {
+            event.waitUntil(kept)
+          } catch {
+            // NOTE: Too late to hold the worker open for it. It still runs
+            // for as long as the worker lives.
           }
           return response
         })
@@ -87,7 +144,11 @@ self.addEventListener('fetch', event => {
       cached =>
         cached ??
         fetch(request).then(response => {
-          if (response.ok && url.pathname.startsWith('/assets/')) {
+          if (
+            response.ok &&
+            !isPage(response) &&
+            url.pathname.startsWith('/assets/')
+          ) {
             const copy = response.clone()
             caches.open(CACHE).then(cache => cache.put(request, copy))
           }
