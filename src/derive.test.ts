@@ -222,6 +222,30 @@ describe('explore, from manifests alone', () => {
     ).toEqual([])
   })
 
+  test('a followed artist whose catalog can’t be read still leads to their friends', () => {
+    const unread = { [wrens]: SiteData.Failure({ error: 'catalog broke' }) }
+    expect(exploreCardOrigins(shelf, unread, {})).toEqual([wrens])
+    expect(
+      exploreSites(shelf, unread, {
+        [wrens]: cardOf(wrens, 'Wrens', [{ origin: moth, name: 'Moth' }]),
+      }).map(({ origin }) => origin),
+    ).toEqual([moth])
+  })
+
+  test('friends that can’t be reached don’t pull more sites into the walk', () => {
+    const friends = Array.from({ length: 60 }, (_, index) => ({
+      origin: `https://n${index}.example`,
+      name: `N${index}`,
+    }))
+    const crowded = sitesOf(site(wrens, 'Wrens', friends))
+    const walked = exploreCardOrigins(shelf, crowded, {})
+    const allDown = Object.fromEntries(
+      walked.map(origin => [origin, CardData.Failure({ error: 'down' })]),
+    )
+    expect(walked.length).toBe(MAX_EXPLORE_SITES)
+    expect(exploreCardOrigins(shelf, crowded, allDown)).toEqual(walked)
+  })
+
   test('never lists more than the cap', () => {
     const friends = Array.from({ length: 60 }, (_, index) => ({
       origin: `https://n${index}.example`,

@@ -8,7 +8,6 @@ import { Effect, Option, Queue, Stream } from 'effect'
 
 import { DEFAULT_TAPES_URL } from '@audetic/open-doors'
 import { App } from '@capacitor/app'
-import { Capacitor } from '@capacitor/core'
 
 // The app's own URL scheme, for opening a screen without a verified
 // universal link: the iOS Simulator and builds signed without the Apple
@@ -42,20 +41,10 @@ export const appPathOf = (href: string): Option.Option<string> => {
   }
 }
 
-// The link that launched the app, if one did. Android only: there the
-// launch link never arrives as appUrlOpen. iOS sends it as appUrlOpen too
-// (held until a listener is added), so reading it here as well would open
-// it twice; its getLaunchUrl is also just the last link opened.
-export const launchUrl: Effect.Effect<Option.Option<string>> =
-  Capacitor.getPlatform() === 'android'
-    ? Effect.tryPromise(() => App.getLaunchUrl()).pipe(
-        Effect.map(launched => Option.fromNullishOr(launched?.url)),
-        Effect.orElseSucceed(() => Option.none<string>()),
-      )
-    : Effect.succeed(Option.none<string>())
-
-// Links opened while the app is running, and on iOS the one that launched
-// it.
+// Links that open the app: while it is running, and the one that launched
+// it. Capacitor holds the launch link until this listener is added, on
+// Android and iOS alike, so it is never asked for separately (getLaunchUrl
+// would open it a second time).
 export const openedUrls: Stream.Stream<string> = Stream.callback<string>(
   queue =>
     Effect.acquireRelease(

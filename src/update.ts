@@ -14,8 +14,8 @@ import { UrlRequest, load, pushUrl, replaceUrl } from 'foldkit/navigation'
 import { modifyFields } from 'foldkit/struct'
 import { Url, toString as urlToString } from 'foldkit/url'
 
-import { appPathOf, launchUrl } from './appLinks'
-import { isNativeShell, tapesUrl } from './appOrigin'
+import { appPathOf } from './appLinks'
+import { tapesUrl } from './appOrigin'
 import {
   exploreCardOrigins,
   exploreOrigins,
@@ -104,13 +104,6 @@ const LoadExternal = Command.define('LoadExternal', {
 
 const describeError = (error: string | StoreError): string =>
   typeof error === 'string' ? error : error.reason
-
-export const ReadLaunchLink = Command.define('ReadLaunchLink', {
-  messages: [Message.CompletedReadLaunchLink],
-  execute: launchUrl.pipe(
-    Effect.map(maybeHref => Message.CompletedReadLaunchLink({ maybeHref })),
-  ),
-})
 
 export const LoadDevice = Command.define('LoadDevice', {
   messages: [Message.SucceededLoadDevice, Message.FailedLoadDevice],
@@ -538,12 +531,31 @@ export const ensureCards = (
   }
 }
 
-// One more step of the webring walk: read whatever the walk now reaches.
-const continueWalk = (model: Model): UpdateReturn =>
-  ensureCards(
+// The webring walk: while Explore is open, read whatever the walk reaches
+// now. It follows from the model alone (who the fan follows and what has
+// been read so far), so it runs after every change to those, whatever made
+// it: a site or card answering or failing, a follow, a refresh.
+const continueWalk = (before: Model, after: UpdateReturn): UpdateReturn => {
+  const { model } = after
+  if (
+    model.page._tag !== 'Explore' ||
+    (before.page._tag === 'Explore' &&
+      before.ops === model.ops &&
+      before.sites === model.sites &&
+      before.cards === model.cards)
+  ) {
+    return after
+  }
+  const walked = ensureCards(
     model,
     exploreCardOrigins(shelfOfModel(model), model.sites, model.cards),
   )
+  return {
+    ...after,
+    ...walked,
+    commands: [...(after.commands ?? []), ...(walked.commands ?? [])],
+  }
+}
 
 const record = (model: Model, edits: ReadonlyArray<Edit>): UpdateReturn => ({
   model,
@@ -614,10 +626,7 @@ const enterRoute = (
     Inbox: () =>
       ensureSites(withPage(routed, Page.Inbox()), shelfOrigins(shelf)),
     Explore: () =>
-      Update.combine(withPage(routed, Page.Explore()), [
-        stepModel => ensureSites(stepModel, exploreOrigins(shelf)),
-        continueWalk,
-      ]),
+      ensureSites(withPage(routed, Page.Explore()), exploreOrigins(shelf)),
     Mixes: () =>
       ensureSites(withPage(routed, Page.Mixes()), shelfOrigins(shelf)),
     // NOTE: Unknown `tape` values (from a newer Takes) open the site, as a
@@ -886,11 +895,8 @@ const moveEntry = <A>(
 }
 
 // A link to Tapes that opened the native app: go where it points.
-const openAppLink = (
-  model: Model,
-  maybeHref: Option.Option<string>,
-): UpdateReturn =>
-  Option.match(Option.flatMap(maybeHref, appPathOf), {
+const openAppLink = (model: Model, href: string): UpdateReturn =>
+  Option.match(appPathOf(href), {
     onNone: () => ({ model }),
     onSome: path => ({ model, commands: [NavigateInternal({ url: path })] }),
   })
@@ -975,7 +981,10 @@ const linkShareAfter = (outcome: ShareOutcome): LinkShare =>
       ? LinkShare.Copied()
       : LinkShare.Idle()
 
-export const update = (model: Model, message: Message) =>
+export const update = (model: Model, message: Message): UpdateReturn =>
+  continueWalk(model, step(model, message))
+
+const step = (model: Model, message: Message) =>
   Message.match<UpdateReturn>(message, {
     ClickedLink: ({ request }) =>
       UrlRequest.match<UpdateReturn>(request, {
@@ -999,9 +1008,7 @@ export const update = (model: Model, message: Message) =>
         fragmentOf(url),
       ),
 
-    OpenedAppLink: ({ href }) => openAppLink(model, Option.some(href)),
-
-    CompletedReadLaunchLink: ({ maybeHref }) => openAppLink(model, maybeHref),
+    OpenedAppLink: ({ href }) => openAppLink(model, href),
 
     CompletedNavigate: () => ({ model }),
 
@@ -1011,11 +1018,7 @@ export const update = (model: Model, message: Message) =>
 
     AcquiredDeviceStore: () => ({
       model,
-      commands: [
-        LoadDevice(),
-        LoadDownloads(),
-        ...(isNativeShell ? [ReadLaunchLink()] : []),
-      ],
+      commands: [LoadDevice(), LoadDownloads()],
     }),
     ReleasedDeviceStore: () => ({ model }),
     FailedAcquireDeviceStore: ({ reason }) => ({
@@ -1068,32 +1071,24 @@ export const update = (model: Model, message: Message) =>
         sites: sites =>
           Record.set(sites, origin, SiteData.Success({ data: site })),
       })
-      return loaded.page._tag === 'Explore'
-        ? continueWalk(loaded)
-        : { model: loaded }
+      return { model: loaded }
     },
 
-    // NOTE: Explore reads the card of a site whose catalog failed, so the walk
-    // goes on from here too.
-    FailedLoadSite: ({ origin, reason }) => {
-      const failed = modifyFields(model, {
+    FailedLoadSite: ({ origin, reason }) => ({
+      model: modifyFields(model, {
         sites: sites =>
           Record.set(sites, origin, SiteData.Failure({ error: reason })),
-      })
-      return failed.page._tag === 'Explore'
-        ? continueWalk(failed)
-        : { model: failed }
-    },
+      }),
+    }),
 
     ClickedRetrySite: ({ origin }) => refreshSites(model, [origin]),
 
     ClickedRefreshSites: () =>
       model.page._tag === 'Explore'
-        ? Update.combine(modifyFields(model, { cards: () => ({}) }), [
-            stepModel =>
-              refreshSites(stepModel, shelfOrigins(shelfOfModel(stepModel))),
-            continueWalk,
-          ])
+        ? refreshSites(
+            modifyFields(model, { cards: () => ({}) }),
+            shelfOrigins(shelfOfModel(model)),
+          )
         : refreshSites(model, shelfOrigins(shelfOfModel(model))),
 
     SucceededLoadCard: ({ origin, card }) => {
@@ -1101,9 +1096,7 @@ export const update = (model: Model, message: Message) =>
         cards: cards =>
           Record.set(cards, origin, CardData.Success({ data: card })),
       })
-      return loaded.page._tag === 'Explore'
-        ? continueWalk(loaded)
-        : { model: loaded }
+      return { model: loaded }
     },
 
     FailedLoadCard: ({ origin, reason }) => ({
@@ -1137,7 +1130,14 @@ export const update = (model: Model, message: Message) =>
       }),
     }),
 
-    FailedLoadDownloads: () => ({ model }),
+    // NOTE: Without the list, saved tapes look unsaved and play from the
+    // artists' sites. Say so: the fan may be about to go offline.
+    FailedLoadDownloads: () => ({
+      model: withNotice(
+        model,
+        'Saved tapes couldn’t be read on this device. Close and reopen Tapes to try again.',
+      ),
+    }),
 
     ClickedSaveOffline: ({ ref, title, artist, tracks }) =>
       Option.match(Array.head(tracks), {

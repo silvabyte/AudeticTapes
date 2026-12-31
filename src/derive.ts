@@ -2,7 +2,7 @@
 // webring walk, play queues and tape snapshots. Nothing here is stored; it is
 // all recomputed from the op log and public catalogs.
 
-import { Array, HashSet, Option, Order, Record, pipe } from 'effect'
+import { Array, HashSet, Option, Order, Record } from 'effect'
 import { AsyncData } from 'foldkit'
 
 import { type EvolutionTake, takeLabel } from './evolution'
@@ -574,16 +574,24 @@ export const exploreSites = (
       statusRank(site.status),
     ),
   )
-  const hopOne = pipe(
-    step(Array.fromIterable(followed), followed, 1),
-    Array.sort(byRank),
-    Array.take(MAX_EXPLORE_SITES),
+  // NOTE: Which sites make the walk is settled in the order they were found
+  // (the fan's follows, then each artist's own order), before sorting for
+  // show. Cutting after the sort would let every site that fails pull one
+  // more in to be read, and a long list of dead friends would have Tapes
+  // fetch them all.
+  const hopOne = Array.take(
+    step(
+      Array.map(shelf.following, follow => follow.origin),
+      followed,
+      1,
+    ),
+    MAX_EXPLORE_SITES,
   )
   const seenAfterOne = HashSet.union(
     followed,
     HashSet.fromIterable(Array.map(hopOne, site => site.origin)),
   )
-  const hopTwo = pipe(
+  const hopTwo = Array.take(
     step(
       Array.map(
         Array.filter(hopOne, site => site.status === 'Ok'),
@@ -592,9 +600,9 @@ export const exploreSites = (
       seenAfterOne,
       2,
     ),
-    Array.sort(byRank),
+    MAX_EXPLORE_SITES - hopOne.length,
   )
-  return Array.take([...hopOne, ...hopTwo], MAX_EXPLORE_SITES)
+  return [...Array.sort(hopOne, byRank), ...Array.sort(hopTwo, byRank)]
 }
 
 // The sites Explore needs read, as whole sites: everyone the fan follows.
@@ -602,18 +610,23 @@ export const exploreOrigins = (shelf: Shelf): ReadonlyArray<string> =>
   Array.map(shelf.following, follow => follow.origin)
 
 // The sites Explore needs read, as cards (manifests only): every site on the
-// walk so far. Reading a hop-one card reveals hop two; reading hop two's
-// cards tells whether they list back (mutual) and their names.
+// walk so far, and everyone the fan follows. Reading a hop-one card reveals
+// hop two; reading hop two's cards tells whether they list back (mutual) and
+// their names.
 export const exploreCardOrigins = (
   shelf: Shelf,
   sites: Sites,
   cards: Cards,
 ): ReadonlyArray<string> =>
   // NOTE: A site whose catalog is loading or loaded already gives its name
-  // and friends. One that failed still needs its card, or its row would
-  // stay "Reading" for good.
+  // and friends. One that failed still needs its card: a row would stay
+  // "Reading" for good, and a followed artist whose catalog can't be read
+  // would take their friends off Explore with it.
   Array.filter(
-    Array.map(exploreSites(shelf, sites, cards), site => site.origin),
+    [
+      ...exploreOrigins(shelf),
+      ...Array.map(exploreSites(shelf, sites, cards), site => site.origin),
+    ],
     origin =>
       !Option.exists(
         Record.get(sites, origin),

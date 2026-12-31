@@ -9,7 +9,18 @@ import { Message } from './message'
 import { LockerFlow, LockerStatus, SyncState } from './model'
 import { encodeBytes } from './shared/base64url'
 import { pairingFragment } from './shared/lockerCrypto'
-import { booted, initAt, moth, opsOf, site, wrens } from './test/fixtures'
+import { Tape, toRef } from './shared/tapeRef'
+import {
+  booted,
+  followOps,
+  initAt,
+  lark,
+  moth,
+  opsOf,
+  site,
+  track,
+  wrens,
+} from './test/fixtures'
 import {
   JoinWithSecret,
   LoadCard,
@@ -97,14 +108,12 @@ describe('links opened before the app is ready', () => {
     )
   })
 
-  test('the native app opens the link it was launched with', () => {
+  test('the native app opens a link to Tapes, and ignores any other', () => {
     story(
       update,
       given(booted('https://tapes.audetic.link/')),
       message(
-        Message.CompletedReadLaunchLink({
-          maybeHref: Option.some('https://tapes.audetic.link/explore'),
-        }),
+        Message.OpenedAppLink({ href: 'https://tapes.audetic.link/explore' }),
       ),
       Command.expectExact(NavigateInternal({ url: '/explore' })),
       Command.resolve(NavigateInternal, Message.CompletedNavigate()),
@@ -299,7 +308,120 @@ describe('locker', () => {
   })
 })
 
+describe('Inbox', () => {
+  test('marking it read records the new takes of collected Evolution tapes as seen', () => {
+    const ref = toRef(Tape.Evolution({ origin: wrens, songId: 'undertow' }))
+    const take = (takeId: string, number: number) => ({
+      takeId,
+      number,
+      maybeRecordedAt: Option.none(),
+      maybeDurationMs: Option.none(),
+      maybeLinerNote: Option.none(),
+      isPrimary: false,
+      maybeSharedAt: Option.none(),
+    })
+    const ops = opsOf([
+      Edit.Collect({
+        ref,
+        title: 'Undertow',
+        artist: 'Wrens',
+        trackCount: 1,
+        seenTakes: ['take-1'],
+      }),
+    ])
+    story(
+      update,
+      given(
+        booted('https://tapes.audetic.link/inbox', ops, [
+          site(
+            wrens,
+            'Wrens',
+            [],
+            [
+              {
+                ...track('undertow', Option.none()),
+                evolution: [take('take-1', 1), take('take-4', 4)],
+              },
+            ],
+          ),
+        ]),
+      ),
+      message(Message.ClickedMarkInboxRead()),
+      Command.expectExact(
+        RecordEdits({
+          edits: [
+            Edit.MarkPrefNow({ name: 'inbox.readAt' }),
+            Edit.SeeTakes({ ref, seenTakes: ['take-1', 'take-4'] }),
+          ],
+        }),
+      ),
+      Command.resolve(
+        RecordEdits,
+        Message.SucceededRecordEdits({ ops, pendingCount: 0 }),
+      ),
+    )
+  })
+})
+
 describe('Explore', () => {
+  const card = (
+    origin: string,
+    friends: ReadonlyArray<{ origin: string; name: string }>,
+  ) => ({
+    origin,
+    name: origin,
+    tagline: '',
+    maybeCatalogUrl: Option.none(),
+    friends,
+    evolution: false,
+    maybeSoftwareVersion: Option.some('0.5.0'),
+  })
+
+  test('following a friend from Explore reads the sites that are now in reach', () => {
+    // Wrens → Moth → Lark → Crow. Crow is three hops out until the fan
+    // follows Moth.
+    const crow = 'https://crow.example'
+    story(
+      update,
+      given(
+        booted(
+          'https://tapes.audetic.link/explore',
+          followOps([{ origin: wrens, name: 'Wrens' }]),
+          [site(wrens, 'Wrens', [{ origin: moth, name: 'Moth' }])],
+        ),
+      ),
+      message(
+        Message.SucceededLoadCard({
+          origin: moth,
+          card: card(moth, [{ origin: lark, name: 'Lark' }]),
+        }),
+      ),
+      Command.expectExact(LoadCard({ origin: lark })),
+      Command.resolve(
+        LoadCard,
+        Message.SucceededLoadCard({
+          origin: lark,
+          card: card(lark, [{ origin: crow, name: 'Crow' }]),
+        }),
+      ),
+      Command.expectNone(),
+      message(
+        Message.SucceededRecordEdits({
+          ops: followOps([
+            { origin: wrens, name: 'Wrens' },
+            { origin: moth, name: 'Moth' },
+          ]),
+          pendingCount: 0,
+        }),
+      ),
+      Command.expectExact(LoadCard({ origin: crow })),
+      Command.resolve(
+        LoadCard,
+        Message.FailedLoadCard({ origin: crow, reason: 'down' }),
+      ),
+    )
+  })
+
   test('a friend whose catalog fails to load is asked for its card', () => {
     // Moth is on the shelf (a saved song), so its catalog is being read; and
     // it's a friend of someone followed, so Explore waits on that.

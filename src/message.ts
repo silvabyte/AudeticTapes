@@ -45,7 +45,6 @@ export const Message = defineMessageUnion({
   ClickedLink: { request: UrlRequest },
   ChangedUrl: { url: Url },
   OpenedAppLink: { href: Schema.String },
-  CompletedReadLaunchLink: { maybeHref: Schema.Option(Schema.String) },
   CompletedNavigate: {},
   ClickedDismissNotice: {},
 
