@@ -16,6 +16,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.session.MediaController;
 import androidx.media3.session.SessionToken;
+import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -29,6 +30,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import org.json.JSONException;
 import link.audetic.tapes.R;
 
 /**
@@ -113,6 +115,11 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
             if (state == Player.STATE_ENDED) {
                 holdForNextSong();
                 emit("ended");
+            } else if (state == Player.STATE_BUFFERING) {
+                // Ran out of what has arrived; "playing" follows when it
+                // goes on. The app ignores this for a song that hasn't
+                // started.
+                emit("waiting");
             } else if (state == Player.STATE_READY) {
                 MediaController current = controller;
                 if (current != null) {
@@ -315,8 +322,32 @@ public class TapesAudioPlugin extends Plugin implements QueueForwardingPlayer.Re
             return;
         }
         Context context = getContext();
+        // A download of it still under way stops here; the removal waits its
+        // turn behind it.
+        OfflineFiles.cancel(url);
         downloads.execute(() -> {
             OfflineFiles.remove(context, url);
+            call.resolve();
+        });
+    }
+
+    @PluginMethod
+    public void sweepDownloads(PluginCall call) {
+        JSArray keep = call.getArray("keep");
+        if (keep == null) {
+            call.reject("No list of songs to keep.");
+            return;
+        }
+        List<String> urls;
+        try {
+            urls = keep.toList();
+        } catch (JSONException error) {
+            call.reject("No list of songs to keep.");
+            return;
+        }
+        Context context = getContext();
+        downloads.execute(() -> {
+            OfflineFiles.sweep(context, urls);
             call.resolve();
         });
     }

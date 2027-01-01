@@ -14,6 +14,7 @@ import {
   savedSongs,
   takesToMarkSeen,
   unreadCount,
+  unsavedTracks,
 } from './derive'
 import { Edit } from './edits'
 import { CardData, Download, SiteData } from './model'
@@ -432,6 +433,31 @@ describe('evolution in the inbox', () => {
 })
 
 describe('songs saved on this device', () => {
+  test('a saved tape knows which of its songs came after it was saved', () => {
+    const song = (id: string) => ({
+      src: `${wrens}/api/takes/${id}/audio`,
+      origin: wrens,
+      songId: id,
+      title: id,
+      detail: 'Wrens',
+      maybeDurationMs: Option.none(),
+    })
+    const saved = Download.Saved({
+      title: 'Tidelines',
+      artist: 'Wrens',
+      tracks: [song('a'), song('b')],
+      bytes: 2000,
+      savedAt: NOW,
+    })
+    expect(unsavedTracks(saved, [song('a'), song('b')])).toEqual([])
+    expect(unsavedTracks(saved, [song('a'), song('b'), song('c')])).toEqual([
+      song('c'),
+    ])
+    // Fewer songs than were saved (read from the saved copy, or the artist
+    // took one down) is not something to save.
+    expect(unsavedTracks(saved, [song('a')])).toEqual([])
+  })
+
   const takeSrc = `${wrens}/api/takes/take-a/audio`
   const savedTrack = {
     src: takeSrc,

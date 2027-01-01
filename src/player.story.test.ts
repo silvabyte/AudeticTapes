@@ -5,6 +5,7 @@ import { describe, expect, test } from 'vitest'
 import {
   LoadTrack,
   Message,
+  Pause,
   SEEK_SCALE,
   Scrub,
   Seek,
@@ -365,6 +366,88 @@ describe('player', () => {
         LoadTrack({ track: recordedTrack, hasPrevious: true, hasNext: true }),
       ),
       Command.resolve(LoadTrack, Message.CompletedLoadTrack()),
+    )
+  })
+
+  test('a song that runs out of what has arrived says it is buffering until it goes on', () => {
+    story(
+      update,
+      given(playingTape),
+      message(Message.AudioStartedWaiting()),
+      model(waiting => {
+        expect(waiting.playback._tag).toBe('Buffering')
+      }),
+      message(Message.AudioStartedPlaying()),
+      model(resumed => {
+        expect(resumed.playback._tag).toBe('Playing')
+      }),
+    )
+  })
+
+  test('a buffering song can be paused, and still moves on when it ends', () => {
+    const buffering = update(playingTape, Message.AudioStartedWaiting()).model
+    story(
+      update,
+      given(buffering),
+      message(Message.ClickedTogglePlay()),
+      Command.expectExact(Pause),
+      Command.resolve(Pause, Message.CompletedPause()),
+    )
+    story(
+      update,
+      given(buffering),
+      message(Message.AudioEnded()),
+      Command.expectExact(
+        LoadTrack({ track: second, hasPrevious: true, hasNext: true }),
+      ),
+      Command.resolve(LoadTrack, Message.CompletedLoadTrack()),
+    )
+  })
+
+  test('a song that hasn’t started yet stays loading while it waits for data', () => {
+    story(
+      update,
+      given(playQueue(initModel(), tape, 0).model),
+      message(Message.AudioStartedWaiting()),
+      model(loading => {
+        expect(loading.playback._tag).toBe('Loading')
+      }),
+    )
+  })
+
+  test('the seek bar’s keys move by seconds a listener can use, within the song', () => {
+    const at = (positionMs: number) =>
+      update(
+        playingTape,
+        Message.AudioReportedTime({
+          positionMs,
+          maybeDurationMs: Option.none(),
+        }),
+      ).model
+    story(
+      update,
+      given(at(10_000)),
+      message(Message.PressedSeekKey({ deltaMs: 5000 })),
+      Command.expectExact(Seek({ positionMs: 15_000 })),
+      Command.resolve(Seek, Message.CompletedSeek()),
+      // The bar shows where it is going, so a held key keeps adding up.
+      message(Message.PressedSeekKey({ deltaMs: 5000 })),
+      Command.expectExact(Seek({ positionMs: 20_000 })),
+      Command.resolve(Seek, Message.CompletedSeek()),
+    )
+    story(
+      update,
+      given(at(2000)),
+      message(Message.PressedSeekKey({ deltaMs: -5000 })),
+      Command.expectExact(Seek({ positionMs: 0 })),
+      Command.resolve(Seek, Message.CompletedSeek()),
+    )
+    story(
+      update,
+      given(at(100_000)),
+      message(Message.PressedSeekKey({ deltaMs: 30_000 })),
+      Command.expectExact(Seek({ positionMs: 105_000 })),
+      Command.resolve(Seek, Message.CompletedSeek()),
     )
   })
 

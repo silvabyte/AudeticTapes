@@ -55,6 +55,7 @@ export const viewContext = (
   maybeCurrentTrack: Array.get(model.player.queue, model.player.index),
   isPlaying:
     model.player.playback._tag === 'Playing' ||
+    model.player.playback._tag === 'Buffering' ||
     model.player.playback._tag === 'Loading',
 })
 

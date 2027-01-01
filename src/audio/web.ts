@@ -199,6 +199,7 @@ export const makeWebOutput = (): AudioOutput => {
         emit({ _tag: 'Paused' })
       },
     ],
+    ['waiting', () => emit({ _tag: 'Waiting' })],
     ['ended', () => emit({ _tag: 'Ended' })],
     ['error', () => emit({ _tag: 'Failed' })],
   ]

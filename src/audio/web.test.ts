@@ -81,6 +81,18 @@ describe('the web audio output', () => {
     expect(events).toContain('Ended')
   })
 
+  test('a song that runs out of what has arrived says it is waiting', async () => {
+    const output = makeWebOutput()
+    const events: Array<AudioEvent['_tag']> = []
+    output.listen(event => events.push(event._tag))
+    const { element } = loadSaved(output)
+    pendingBlob.resolve(Option.none())
+    await Promise.resolve()
+
+    element.dispatchEvent(new Event('waiting'))
+    expect(events).toContain('Waiting')
+  })
+
   // Loads a song whose play() ends with the browser's `reason`.
   const loadUntil = (reason: string): Promise<void> => {
     vi.spyOn(HTMLMediaElement.prototype, 'play').mockRejectedValue(

@@ -76,6 +76,45 @@ describe('app', () => {
     )
   })
 
+  test('a tape saved before its artist changed it offers to save what is new', () => {
+    const ref = `${wrens}/song/a`
+    const savedBefore = update(
+      booted(
+        `https://tapes.audetic.link/tape?ref=${encodeURIComponent(ref)}`,
+        [],
+        [site(wrens, 'Wrens', [], [track('a', Option.none())])],
+      ),
+      Message.SucceededLoadDownloads({
+        tapes: [
+          {
+            ref,
+            title: 'Song a',
+            artist: 'Wrens',
+            tracks: [
+              {
+                src: `${wrens}/api/takes/an-earlier-take/audio`,
+                origin: wrens,
+                songId: 'a',
+                title: 'Song a',
+                detail: 'Wrens',
+                maybeDurationMs: Option.none(),
+              },
+            ],
+            bytes: 1000,
+            savedAt: 1,
+            isComplete: true,
+          },
+        ],
+      }),
+    ).model
+    scene(
+      { update, view },
+      given(savedBefore),
+      expect(text('Offline · 1 new not saved')).toExist(),
+      expect(role('button', { name: 'Save 1 new song offline' })).toBeEnabled(),
+    )
+  })
+
   test('an Evolution tape can be collected once its takes are known', () => {
     const href = `https://tapes.audetic.link/tape?ref=${encodeURIComponent(
       `${wrens}/evolution/evo`,

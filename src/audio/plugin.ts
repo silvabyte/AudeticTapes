@@ -13,6 +13,7 @@ export interface NativeAudioEvent {
     | 'time'
     | 'seeked'
     | 'playing'
+    | 'waiting'
     | 'paused'
     | 'ended'
     | 'error'
@@ -52,7 +53,10 @@ export interface TapesAudioPlugin {
 
   // OFFLINE: copies of artists' audio in the app's private files.
   download(options: { url: string }): Promise<{ bytes: number }>
+  // Also stops a download of `url` that is still under way.
   removeDownload(options: { url: string }): Promise<void>
+  // Deletes every saved file that isn't the copy of one of `keep`.
+  sweepDownloads(options: { keep: ReadonlyArray<string> }): Promise<void>
   hasDownload(options: { url: string }): Promise<{ present: boolean }>
 }
 

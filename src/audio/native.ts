@@ -26,6 +26,7 @@ const fromNative: {
   }),
   seeked: () => ({ _tag: 'Seeked' }),
   playing: () => ({ _tag: 'Playing' }),
+  waiting: () => ({ _tag: 'Waiting' }),
   paused: () => ({ _tag: 'Paused' }),
   ended: () => ({ _tag: 'Ended' }),
   error: () => ({ _tag: 'Failed' }),

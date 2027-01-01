@@ -35,6 +35,7 @@ import {
   sectionTitle,
 } from '../ui'
 import { type PageModel, viewContext } from './context'
+import { dotted } from './dotted'
 import { sharePanel } from './tape'
 
 type H = HtmlBuilder<Message>
@@ -62,7 +63,7 @@ const mixCard = (
             h,
           ),
           h.p([h.Class('marker mt-2 truncate text-lg')], [mixTitle(mix)]),
-          h.p([h.Class('truncate text-xs text-ink-soft')], [meta]),
+          h.p([h.Class('truncate text-xs text-ink-soft')], dotted(meta, h)),
         ],
       ),
     ],

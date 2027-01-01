@@ -34,6 +34,7 @@ import {
   tapeTitle,
   viewContext,
 } from './context'
+import { dotted, dottedParts } from './dotted'
 
 type H = HtmlBuilder<Message>
 
@@ -146,7 +147,7 @@ const shelfDeck = (model: PageModel, h: H): Html => {
                 ),
                 h.p(
                   [h.Class('truncate text-xs text-deck-dim')],
-                  [track.detail],
+                  dotted(track.detail, h),
                 ),
               ],
             }),
@@ -213,7 +214,7 @@ const tapeCard = (tape: Collected, model: PageModel, h: H): Html => {
               isOffline
                 ? h.span([h.Title('Saved on this device')], ['⤓ '])
                 : h.empty,
-              `${tape.artist} · ${kind}`,
+              ...dottedParts([tape.artist, kind], h),
             ],
           ),
         ],
@@ -230,12 +231,14 @@ const isSavedOffline = (model: PageModel, ref: string): boolean =>
 
 // OFFLINE: what this device keeps for listening without a connection.
 
-const downloadStatus = (download: Download): string =>
+const downloadStatus = (download: Download): ReadonlyArray<string> =>
   Download.match(download, {
-    Saving: ({ done, tracks }) => `Saving ${done}/${tracks.length}…`,
-    Saved: ({ bytes, tracks }) =>
-      `${plural(tracks.length, 'song', 'songs')} · ${formatBytes(bytes)}`,
-    Failed: ({ done, tracks }) => `Stopped at ${done}/${tracks.length}`,
+    Saving: ({ done, tracks }) => [`Saving ${done}/${tracks.length}…`],
+    Saved: ({ bytes, tracks }) => [
+      plural(tracks.length, 'song', 'songs'),
+      formatBytes(bytes),
+    ],
+    Failed: ({ done, tracks }) => [`Stopped at ${done}/${tracks.length}`],
   })
 
 const downloadTitle = (download: Download): string =>
@@ -283,7 +286,10 @@ const offlinePanel = (model: PageModel, h: H): Html =>
                             'truncate font-mono text-[11px] text-ink-soft',
                           ),
                         ],
-                        [`${download.artist} · ${downloadStatus(download)}`],
+                        dottedParts(
+                          [download.artist, ...downloadStatus(download)],
+                          h,
+                        ),
                       ),
                     ],
                   ),

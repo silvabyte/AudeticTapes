@@ -13,6 +13,7 @@ import { hostOf } from '../shared/origin'
 import { isFollowing } from '../shared/shelf'
 import { deckView, dockView, emptyView, sectionTitle } from '../ui'
 import { type PageModel, viewContext } from './context'
+import { isolated } from './dotted'
 
 type H = HtmlBuilder<Message>
 
@@ -72,10 +73,13 @@ const siteRow = (model: PageModel, site: ExploreSite, h: H): Html => {
           h.p(
             [h.Class('truncate font-mono text-[11px] text-ink-soft')],
             [
-              `${hostOf(site.origin)} · via ${Array.join(
-                Array.map(site.via, origin => nameOf(model, origin)),
+              `${hostOf(site.origin)} · via `,
+              ...Array.intersperse(
+                Array.map(site.via, origin =>
+                  isolated(nameOf(model, origin), h),
+                ),
                 ', ',
-              )}`,
+              ),
             ],
           ),
         ],

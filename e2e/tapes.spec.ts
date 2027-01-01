@@ -99,8 +99,12 @@ test('Explore walks the webring two hops from who you follow', async ({
   await page.goto(siteLink(WRENS))
   await button(page, /^\+ Follow$/i).click()
   await page.getByRole('link', { name: /^explore$/i }).click()
-  await expect(page.getByText('Moth Choir', { exact: true })).toBeVisible()
-  await expect(page.getByText('Lark & Low', { exact: true })).toBeVisible()
+  const sites = page.getByRole('listitem')
+  await expect(sites.filter({ hasText: /^Moth Choir/ })).toBeVisible()
+  // Lark & Low is a friend of Moth Choir, not of The Wrens.
+  await expect(sites.filter({ hasText: /^Lark & Low/ })).toContainText(
+    'via Moth Choir',
+  )
 })
 
 test('a tape saved offline plays when the artist’s site is down', async ({
@@ -127,6 +131,113 @@ test('saving a tape keeps the keyboard on its button and says when it is saved',
     page.getByRole('status').filter({ hasText: /✓ Offline/ }),
   ).toBeVisible()
   await expect(button(page, /^Remove download$/i)).toBeFocused()
+})
+
+test('cancelling a save stops the song that was downloading', async ({
+  page,
+}) => {
+  await openTidelines(page)
+  await holdAudio(page)
+  const asked = page.waitForRequest(/\/audio$/)
+  const stopped = page.waitForEvent('requestfailed', request =>
+    /\/audio$/.test(request.url()),
+  )
+  await button(page, /Save offline/i).click()
+  await asked
+  await button(page, /^Cancel saving/i).click()
+
+  await stopped
+  await expect(button(page, /Save offline/i)).toBeVisible()
+})
+
+// The URLs of the songs this browser holds copies of.
+const savedAudio = (page: Page): Promise<ReadonlyArray<string>> =>
+  page.evaluate(
+    () =>
+      new Promise<ReadonlyArray<string>>((resolve, reject) => {
+        const opening = indexedDB.open('audetic-tapes-offline')
+        opening.onerror = () => reject(opening.error)
+        opening.onsuccess = () => {
+          const keys = opening.result
+            .transaction('audio', 'readonly')
+            .objectStore('audio')
+            .getAllKeys()
+          keys.onerror = () => reject(keys.error)
+          keys.onsuccess = () => {
+            opening.result.close()
+            resolve(keys.result.map(String))
+          }
+        }
+      }),
+  )
+
+test('a song no saved tape lists is cleared out the next time Tapes opens', async ({
+  page,
+}) => {
+  await openTidelines(page)
+  await saveOffline(page)
+  const saved = await savedAudio(page)
+  expect(saved).toHaveLength(2)
+
+  // What an interrupted save or removal leaves behind.
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve, reject) => {
+        const opening = indexedDB.open('audetic-tapes-offline')
+        opening.onerror = () => reject(opening.error)
+        opening.onsuccess = () => {
+          const change = opening.result.transaction('audio', 'readwrite')
+          change
+            .objectStore('audio')
+            .put(
+              { blob: new Blob(['left behind']), savedAt: 0 },
+              'http://localhost:8701/api/takes/left-behind/audio',
+            )
+          change.onabort = () => reject(change.error)
+          change.oncomplete = () => {
+            opening.result.close()
+            resolve()
+          }
+        }
+      }),
+  )
+  expect(await savedAudio(page)).toHaveLength(3)
+
+  await page.reload()
+  await expect.poll(() => savedAudio(page)).toEqual(saved)
+  await expect(page.getByText(/✓ Offline/i)).toBeVisible()
+})
+
+test('an artist name written right to left stays before the count beside it', async ({
+  page,
+}) => {
+  // Without its own island of direction the name takes the dot and the
+  // number along: "3 · להקה songs".
+  const name = 'להקה'
+  await page.route(/^http:\/\/localhost:8701\/(?!.*\/audio$)/, async route => {
+    const response = await route.fetch()
+    const body = await response.text()
+    await route.fulfill({ response, body: body.replaceAll('The Wrens', name) })
+  })
+  await page.goto(siteLink(WRENS))
+  await button(page, /^\+ Collect tape$/i).click()
+  await page.getByRole('link', { name: /^shelf$/i }).click()
+  await page.getByRole('link', { name: `Tidelines, ${name}` }).click()
+  await saveOffline(page)
+  await page.getByRole('link', { name: /^shelf$/i }).click()
+
+  const line = page
+    .getByRole('paragraph')
+    .filter({ hasText: name })
+    .filter({ hasText: /\d songs?/ })
+  await expect(line).toBeVisible()
+  const nameBox = await line.getByText(name, { exact: true }).boundingBox()
+  const countBox = await line.getByText(/^\d+ songs?$/).boundingBox()
+  expect(nameBox).not.toBeNull()
+  expect(countBox).not.toBeNull()
+  expect((nameBox?.x ?? 0) + (nameBox?.width ?? 0)).toBeLessThanOrEqual(
+    countBox?.x ?? 0,
+  )
 })
 
 test('a mix saved offline names and plays its songs when the sites are down', async ({
@@ -200,6 +311,30 @@ test('a new version that only half arrives leaves the one before it to open offl
   await context.setOffline(true)
   await page.reload()
   await expect(page.getByRole('link', { name: /^shelf$/i })).toBeVisible()
+})
+
+test('an arrow key on the seek bar moves five seconds, not a sliver', async ({
+  page,
+}) => {
+  await openTidelines(page)
+  await button(page, /^▶ Play$/i).click()
+  await expectPlaying(page, 'Harbor Lights')
+  const player = page.getByRole('region', { name: 'Player' })
+  await player.getByRole('button', { name: 'Pause' }).click()
+  await expect(player.getByRole('button', { name: 'Play' })).toBeVisible()
+
+  // Harbor Lights is 20 seconds long, so 5 seconds is a quarter of the bar.
+  const seek = player.getByRole('slider', { name: 'Seek' })
+  const before = Number(await seek.inputValue())
+  await seek.focus()
+  await page.keyboard.press('ArrowRight')
+  await expect
+    .poll(async () => Number(await seek.inputValue()) - before)
+    .toBeGreaterThanOrEqual(240)
+  await page.keyboard.press('ArrowLeft')
+  await expect
+    .poll(async () => Number(await seek.inputValue()) - before)
+    .toBeLessThan(20)
 })
 
 test('pausing a song that is still loading isn’t an error, and ▶ picks it up', async ({

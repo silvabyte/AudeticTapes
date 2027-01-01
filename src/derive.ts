@@ -133,6 +133,19 @@ export type SavedSongs = Readonly<Record<string, SavedSong>>
 const songKey = (origin: string, songId: string): string =>
   `${origin} ${songId}`
 
+// The songs of a tape as it is now that a copy saved earlier doesn't have:
+// the artist has added songs (or shared new takes) since.
+export const unsavedTracks = (
+  download: Download,
+  tracks: ReadonlyArray<Track>,
+): ReadonlyArray<Track> =>
+  download._tag === 'Saved'
+    ? Array.filter(
+        tracks,
+        track => !Array.some(download.tracks, saved => saved.src === track.src),
+      )
+    : []
+
 // Every song in a tape saved on this device. Evolution tapes are left out:
 // their tracks are demo takes, not the song as released. When a song is in
 // both a mix and an artist's tape, the artist's tape names it: a mix saved

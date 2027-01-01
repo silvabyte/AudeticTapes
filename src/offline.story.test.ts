@@ -41,6 +41,81 @@ const downloadOf = (current: Model, ref: string) =>
   Record.get(current.downloads, ref)
 
 describe('saving a tape for offline listening', () => {
+  test('a tape saved before its artist changed it is gone through again, and songs it lost are let go', () => {
+    const now = [take('a'), take('c')]
+    story(
+      update,
+      given(booted('https://tapes.audetic.link/')),
+      message(
+        Message.SucceededLoadDownloads({
+          tapes: [
+            {
+              ref: albumRef,
+              title: 'Tidelines',
+              artist: 'Wrens',
+              tracks,
+              bytes: 3000,
+              savedAt: 1,
+              isComplete: true,
+            },
+            {
+              ref: singleRef,
+              title: 'Song a',
+              artist: 'Wrens',
+              tracks: [take('a')],
+              bytes: 1000,
+              savedAt: 2,
+              isComplete: true,
+            },
+          ],
+        }),
+      ),
+      message(
+        Message.ClickedSaveOffline({
+          ref: albumRef,
+          title: 'Tidelines',
+          artist: 'Wrens',
+          tracks: now,
+        }),
+      ),
+      Command.expectExact(
+        NoteSaving({
+          ref: albumRef,
+          title: 'Tidelines',
+          artist: 'Wrens',
+          tracks: now,
+        }),
+        SaveTrack({ ref: albumRef, src: take('a').src }),
+        RequestPersistence(),
+        // Song b left the tape. Song a stays: the tape still has it.
+        RemoveAudio({ srcs: [take('b').src] }),
+      ),
+      Command.resolve(NoteSaving, Message.CompletedNoteSaving()),
+      Command.resolve(
+        RequestPersistence,
+        Message.CompletedRequestPersistence({ isPersisted: true }),
+      ),
+      Command.resolve(RemoveAudio, Message.CompletedRemoveAudio()),
+      Command.resolve(
+        SaveTrack,
+        Message.SucceededSaveTrack({
+          ref: albumRef,
+          src: take('a').src,
+          bytes: 1000,
+        }),
+      ),
+      Command.expectExact(SaveTrack({ ref: albumRef, src: take('c').src })),
+      Command.resolve(
+        SaveTrack,
+        Message.FailedSaveTrack({
+          ref: albumRef,
+          src: take('c').src,
+          reason: 'offline',
+        }),
+      ),
+    )
+  })
+
   test('saves one song at a time, then records the tape', () => {
     story(
       update,

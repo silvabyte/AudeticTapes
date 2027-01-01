@@ -23,6 +23,7 @@ import {
   shellHue,
   songQueue,
   songTape,
+  unsavedTracks,
 } from '../derive'
 import { takeLabel } from '../evolution'
 import {
@@ -49,6 +50,7 @@ import {
 } from '../site'
 import { dockView, emptyView, qrView } from '../ui'
 import { type PageModel, viewContext } from './context'
+import { dotted, isolated } from './dotted'
 
 type H = HtmlBuilder<Message>
 
@@ -151,7 +153,7 @@ const jcardView = (
                                     'block truncate text-xs text-ink-soft',
                                   ),
                                 ],
-                                [row.detail],
+                                dotted(row.detail, h),
                               ),
                         ],
                       ),
@@ -347,15 +349,37 @@ const offlineButton = (
           isDisabled: false,
           message: Message.ClickedRemoveOffline({ ref: snapshot.ref }),
         }),
-        Saved: () => ({
-          text: 'Remove download',
-          className:
-            'tap font-mono text-[10px] uppercase tracking-widest text-ink-soft hover:text-signal-ink',
-          maybeName: Option.none(),
-          maybeTitle: Option.none(),
-          isDisabled: false,
-          message: Message.ClickedRemoveOffline({ ref: snapshot.ref }),
-        }),
+        // NOTE: A tape saved before its artist added songs offers those;
+        // the shelf's "On this device" panel still removes it.
+        Saved: () =>
+          Array.match(unsavedTracks(download, queue), {
+            onEmpty: (): OfflineButton => ({
+              text: 'Remove download',
+              className:
+                'tap font-mono text-[10px] uppercase tracking-widest text-ink-soft hover:text-signal-ink',
+              maybeName: Option.none(),
+              maybeTitle: Option.none(),
+              isDisabled: false,
+              message: Message.ClickedRemoveOffline({ ref: snapshot.ref }),
+            }),
+            onNonEmpty: (unsaved): OfflineButton => ({
+              text: `⤓ Save ${unsaved.length} new`,
+              className: `${OFFLINE_CHIP} text-ink hover:text-signal-ink`,
+              maybeName: Option.some(
+                `Save ${plural(unsaved.length, 'new song', 'new songs')} offline`,
+              ),
+              maybeTitle: Option.some(
+                'Added since you saved this tape. Saves only what’s new.',
+              ),
+              isDisabled: false,
+              message: Message.ClickedSaveOffline({
+                ref: snapshot.ref,
+                title: snapshot.title,
+                artist: snapshot.artist,
+                tracks: queue,
+              }),
+            }),
+          }),
         Failed: ({ done, tracks }) => ({
           text: `↻ Retry ${done}/${tracks.length}`,
           className: `${OFFLINE_CHIP} text-signal-ink`,
@@ -379,9 +403,12 @@ const offlineControl = (
   const status = Option.match(maybeDownload, {
     onNone: () => '',
     onSome: download =>
-      download._tag === 'Saved'
-        ? `✓ Offline · ${formatBytes(download.bytes)}`
-        : '',
+      download._tag !== 'Saved'
+        ? ''
+        : Array.match(unsavedTracks(download, queue), {
+            onEmpty: () => `✓ Offline · ${formatBytes(download.bytes)}`,
+            onNonEmpty: unsaved => `Offline · ${unsaved.length} new not saved`,
+          }),
   })
   const button = offlineButton(maybeDownload, snapshot, queue)
   return h.div(
@@ -659,7 +686,7 @@ const artistTapeView = (
                       'underline-offset-4 hover:text-signal hover:underline',
                     ),
                   ],
-                  [content.snapshot.artist],
+                  [isolated(content.snapshot.artist, h)],
                 ),
                 `${collectedDate(model, content.snapshot)}`,
               ],
@@ -842,10 +869,19 @@ export const mixCardView = (
             h.p(
               [h.Class('mt-1 text-sm text-ink-soft')],
               [
-                mix.curator === '' ? 'A mixtape' : `Mixed by ${mix.curator}`,
-                Array.isReadonlyArrayEmpty(mix.passedBy)
-                  ? ''
-                  : ` · passed on by ${Array.join(mix.passedBy, ' → ')}`,
+                ...(mix.curator === ''
+                  ? ['A mixtape']
+                  : ['Mixed by ', isolated(mix.curator, h)]),
+                ...Array.match(mix.passedBy, {
+                  onEmpty: () => [],
+                  onNonEmpty: passedBy => [
+                    ' · passed on by ',
+                    ...Array.intersperse(
+                      Array.map(passedBy, name => isolated(name, h)),
+                      ' → ',
+                    ),
+                  ],
+                }),
               ],
             ),
             offlineControl(model, snapshot, queue, h),

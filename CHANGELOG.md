@@ -34,6 +34,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - Saving a tape no longer keeps a web page an artist's site sent in place of a song.
 - Screen readers hear when a tape has been saved, when a song can't be played, which song is playing and what the shelf's ⤓ mark means. The Save offline button keeps keyboard focus as it changes, small status text is darker, and the small offline buttons are easier to tap.
 - In the Android app: a link that opened the app is opened once, not twice; the next song starts with the screen off even when the phone is about to sleep; and a song can't be left playing with no player showing after Android rebuilds the screen.
+- Cancelling a save, or removing a tape while it's still saving, stops the song that was downloading instead of letting it finish.
+- Songs left behind by a save that was cut short (the app closed or crashed partway) are cleared out the next time Tapes opens, so they stop taking up room.
+- When an artist adds songs to a tape you saved, the tape says how many aren't saved yet and offers **⤓ Save N new**, which downloads only those. It used to say Offline while the new songs needed a connection. Songs the artist took off the tape are let go.
+- The player says **buffering** when a stream stalls on a bad connection, instead of looking like it's playing.
+- On the seek bar, the arrow keys move 5 seconds and Page Up and Page Down 30. One press used to move a fraction of a second.
+- Artist, song and mix names written right to left (Hebrew, Arabic) no longer pull the numbers and dates beside them out of order.
 - An artist's page counts "1 album" and "1 single" instead of "1 albums", and screen readers no longer hear "by Mixed by" on a mix's spine.
 
 ## [0.2.1] - 2026-12-26

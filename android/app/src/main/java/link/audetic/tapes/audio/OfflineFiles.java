@@ -11,6 +11,10 @@ import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collection;
+import java.util.HashSet;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Songs a fan saved for offline listening, as files in the app's private
@@ -32,7 +36,22 @@ final class OfflineFiles {
         }
     }
 
+    // Songs whose save the fan cancelled: a download of one stops, and none
+    // starts, until its removal has run.
+    private static final Set<String> cancelled = ConcurrentHashMap.newKeySet();
+
     private OfflineFiles() {}
+
+    /** Stops a download of {@code url}, now or when its turn comes. */
+    static void cancel(String url) {
+        cancelled.add(url);
+    }
+
+    private static void stopIfCancelled(String url) throws SaveException {
+        if (cancelled.contains(url)) {
+            throw new SaveException("Saving was cancelled.");
+        }
+    }
 
     static File directory(Context context) {
         // Not backed up: songs would push the app past Android's 25 MB backup
@@ -79,6 +98,7 @@ final class OfflineFiles {
     }
 
     private static long fetch(Context context, String url) throws IOException {
+        stopIfCancelled(url);
         File target = fileFor(context, url);
         if (target.isFile() && target.length() > 0) {
             return target.length();
@@ -111,6 +131,7 @@ final class OfflineFiles {
                 byte[] buffer = new byte[64 * 1024];
                 int read;
                 while ((read = input.read(buffer)) != -1) {
+                    stopIfCancelled(url);
                     total += read;
                     if (total > MAX_BYTES) {
                         throw new SaveException("This song is too large to save.");
@@ -134,7 +155,31 @@ final class OfflineFiles {
         }
     }
 
+    /**
+     * Deletes every file here that isn't the saved copy of one of
+     * {@code keep}: songs no saved tape lists, and downloads the app was
+     * closed in the middle of.
+     */
+    static void sweep(Context context, Collection<String> keep) {
+        Set<String> names = new HashSet<>();
+        for (String url : keep) {
+            names.add(fileFor(context, url).getName());
+        }
+        File[] files = directory(context).listFiles();
+        if (files == null) {
+            return;
+        }
+        for (File file : files) {
+            boolean isOurs = file.getName().endsWith(".audio") || file.getName().endsWith(".audio.part");
+            if (file.isFile() && isOurs && !names.contains(file.getName())) {
+                //noinspection ResultOfMethodCallIgnored
+                file.delete();
+            }
+        }
+    }
+
     static void remove(Context context, String url) {
+        cancelled.remove(url);
         File file = fileFor(context, url);
         // The .part is left behind when the app is killed mid-download.
         for (File leftover : new File[] { file, partialFor(file) }) {

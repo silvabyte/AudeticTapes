@@ -948,6 +948,49 @@ const isBeingRemoved = (
     Array.some(tracks, track => Array.contains(srcs, track.src)),
   )
 
+// Starts saving a tape. One saved before (its artist has added songs since)
+// is gone through again: songs already here are found, not fetched, and
+// songs it no longer has are let go.
+const saveTape = (
+  model: Model,
+  ref: string,
+  tape: Readonly<{
+    title: string
+    artist: string
+    tracks: ReadonlyArray<Track>
+  }>,
+  first: Track,
+): UpdateReturn => {
+  const saving = withDownload(
+    model,
+    ref,
+    Download.Saving({ ...tape, done: 0, bytes: 0 }),
+  )
+  const dropped = Array.filter(
+    Array.dedupe(
+      Array.map(
+        Option.match(Record.get(model.downloads, ref), {
+          onNone: () => [],
+          onSome: before => before.tracks,
+        }),
+        track => track.src,
+      ),
+    ),
+    src => !isAudioInUse(saving, src),
+  )
+  return {
+    model: saving,
+    commands: [
+      NoteSaving({ ref, ...tape }),
+      SaveTrack({ ref, src: first.src }),
+      RequestPersistence(),
+      ...(Array.isReadonlyArrayEmpty(dropped)
+        ? []
+        : [RemoveAudio({ srcs: dropped })]),
+    ],
+  }
+}
+
 // Saves the next track of a tape, one at a time, or records the tape once
 // every track is on the device.
 const continueSaving = (
@@ -1157,24 +1200,7 @@ const step = (model: Model, message: Message) =>
                     'Still removing the last copy. Try again in a moment.',
                   ),
                 }
-              : {
-                  model: withDownload(
-                    model,
-                    ref,
-                    Download.Saving({
-                      title,
-                      artist,
-                      tracks,
-                      done: 0,
-                      bytes: 0,
-                    }),
-                  ),
-                  commands: [
-                    NoteSaving({ ref, title, artist, tracks }),
-                    SaveTrack({ ref, src: first.src }),
-                    RequestPersistence(),
-                  ],
-                },
+              : saveTape(model, ref, { title, artist, tracks }, first),
       }),
 
     SucceededSaveTrack: ({ ref, src, bytes }) =>

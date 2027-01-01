@@ -19,6 +19,7 @@ import { Tape, toRef } from '../shared/tapeRef'
 import { findTrack, takeAudioUrl } from '../site'
 import { deckView, dockView, emptyView, sectionTitle } from '../ui'
 import { type PageModel, isSongPlaying, viewContext } from './context'
+import { dottedParts } from './dotted'
 
 type H = HtmlBuilder<Message>
 
@@ -114,12 +115,16 @@ const itemRow = (model: PageModel, item: InboxItem, h: H): Html =>
           ),
           h.p(
             [h.Class('truncate font-mono text-[11px] text-ink-faint')],
-            [
-              `${item.artist} · ${Option.match(item.maybeReleasedAt, {
-                onNone: () => hostOf(item.origin),
-                onSome: formatDate,
-              })}`,
-            ],
+            dottedParts(
+              [
+                item.artist,
+                Option.match(item.maybeReleasedAt, {
+                  onNone: () => hostOf(item.origin),
+                  onSome: formatDate,
+                }),
+              ],
+              h,
+            ),
           ),
         ],
       ),

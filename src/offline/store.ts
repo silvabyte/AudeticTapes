@@ -167,6 +167,36 @@ const isFileHere: IsAudioHere = url =>
 
 // TAPES
 
+// Audio no saved tape lists: the app was closed in the middle of a save or
+// a removal, or a tape was saved again after its songs changed. Nothing
+// shows it and nothing could remove it, so it is deleted when the app
+// starts.
+const sweepWeb = (kept: ReadonlySet<string>): Promise<void> =>
+  write(AUDIO_STORE, audio => {
+    Array.fromIterable(savedUrls)
+      .filter(url => !kept.has(url))
+      .forEach(url => {
+        savedUrls.delete(url)
+        audio.delete(url)
+      })
+  })
+
+// NOTE: A sweep that fails leaves things as they were; the next start tries
+// again.
+const sweep = async (kept: ReadonlySet<string>): Promise<void> => {
+  try {
+    await (hasNativeAudio()
+      ? TapesAudio.sweepDownloads({ keep: Array.fromIterable(kept) })
+      : sweepWeb(kept))
+  } catch {
+    return
+  }
+}
+
+// Saves wait for the sweep the app starts with, so it can never take a song
+// that is being saved.
+const boot = { swept: Promise.resolve() }
+
 // The saved tapes. One whose audio is missing (a phone restored from a
 // backup gets the list but not the songs) counts as unfinished, so the fan
 // can save it again instead of finding out with no signal.
@@ -175,19 +205,28 @@ export const listTapes = async (): Promise<ReadonlyArray<OfflineTape>> => {
     read(TAPE_STORE, tapes => tapes.getAll()),
     hasNativeAudio() ? isFileHere : learnSavedUrls(),
   ])
+  const tapes = Array.getSomes(Array.map(records, decodeTape))
+  // NOTE: Only when every record could be read: a tape this version can't
+  // read (one a newer version wrote) still owns its audio.
+  if (tapes.length === records.length) {
+    boot.swept = sweep(
+      new Set(
+        Array.flatMap(tapes, tape =>
+          Array.map(tape.tracks, track => track.src),
+        ),
+      ),
+    )
+  }
   return Promise.all(
-    Array.map(
-      Array.getSomes(Array.map(records, decodeTape)),
-      async (tape): Promise<OfflineTape> => {
-        const found = await Promise.all(
-          Array.map(tape.tracks, track => isAudioHere(track.src)),
-        )
-        return {
-          ...tape,
-          isComplete: tape.isComplete && !Array.contains(found, false),
-        }
-      },
-    ),
+    Array.map(tapes, async (tape): Promise<OfflineTape> => {
+      const found = await Promise.all(
+        Array.map(tape.tracks, track => isAudioHere(track.src)),
+      )
+      return {
+        ...tape,
+        isComplete: tape.isComplete && !Array.contains(found, false),
+      }
+    }),
   )
 }
 
@@ -224,11 +263,12 @@ const isPage = (response: Response): boolean =>
     response.headers.get('content-type') ?? '',
   )
 
-const fetchAudio = (url: string): Promise<Blob> =>
+const fetchAudio = (url: string, signal: AbortSignal): Promise<Blob> =>
   fetch(url, {
     mode: 'cors',
     credentials: 'omit',
     referrerPolicy: 'no-referrer',
+    signal,
   }).then(
     response =>
       response.ok && isPage(response)
@@ -250,32 +290,72 @@ const fetchAudio = (url: string): Promise<Blob> =>
 const saveInDatabase = async (
   url: string,
   savedAt: number,
+  signal: AbortSignal,
 ): Promise<number> => {
   const existing = await offlineBlob(url)
   if (Option.isSome(existing)) {
     savedUrls.add(url)
     return existing.value.size
   }
-  const blob = await fetchAudio(url)
+  const blob = await fetchAudio(url, signal)
+  signal.throwIfAborted()
   const record: AudioRecord = { blob, savedAt }
   await write(AUDIO_STORE, audio => audio.put(record, url))
   savedUrls.add(url)
   return blob.size
 }
 
-// Downloads one song (or take) for offline listening. Returns its size.
-export const saveAudio = (url: string, savedAt: number): Promise<number> =>
-  hasNativeAudio()
-    ? TapesAudio.download({ url }).then(({ bytes }) => bytes)
-    : saveInDatabase(url, savedAt)
+// The saves under way, by URL. Two tapes saving the same song share one
+// download, and removing a song stops the download it is still waiting on.
+interface Saving {
+  readonly stop: AbortController
+  readonly done: Promise<number>
+}
 
-export const removeAudio = (url: string): Promise<void> =>
-  hasNativeAudio()
-    ? TapesAudio.removeDownload({ url })
-    : write(AUDIO_STORE, audio => {
-        savedUrls.delete(url)
-        audio.delete(url)
-      })
+const saving = new Map<string, Saving>()
+
+// Downloads one song (or take) for offline listening. Returns its size.
+export const saveAudio = (url: string, savedAt: number): Promise<number> => {
+  const underWay = saving.get(url)
+  if (underWay !== undefined) {
+    return underWay.done
+  }
+  const stop = new AbortController()
+  const done = boot.swept
+    .then(() =>
+      hasNativeAudio()
+        ? TapesAudio.download({ url }).then(({ bytes }) => bytes)
+        : saveInDatabase(url, savedAt, stop.signal),
+    )
+    .finally(() => {
+      if (saving.get(url)?.stop === stop) {
+        saving.delete(url)
+      }
+    })
+  saving.set(url, { stop, done })
+  return done
+}
+
+// Removes the fan's copy of `url`. A download of it still under way (the fan
+// cancelled the save) is stopped first, so it neither goes on using the
+// artist's site and the fan's data for a song nobody wants, nor lands after
+// the removal.
+export const removeAudio = async (url: string): Promise<void> => {
+  // NOTE: The Android plugin stops its own download and removes the file
+  // after it.
+  if (hasNativeAudio()) {
+    return TapesAudio.removeDownload({ url })
+  }
+  const underWay = saving.get(url)
+  if (underWay !== undefined) {
+    underWay.stop.abort()
+    await underWay.done.catch(() => undefined)
+  }
+  return write(AUDIO_STORE, audio => {
+    savedUrls.delete(url)
+    audio.delete(url)
+  })
+}
 
 // The fan's copy of `url` as a Blob, when this device has one. The web
 // player plays it through an object URL; the Android player reads its own

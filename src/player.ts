@@ -20,6 +20,7 @@ import { hasNativeAudio } from './audio/plugin'
 import { makeWebOutput } from './audio/web'
 import { formatDuration } from './format'
 import { Track } from './track'
+import { DOT, dotted } from './view/dotted'
 
 // DOMAIN
 
@@ -31,8 +32,11 @@ export { AudioOutput, type AudioOutputService } from './audio/output'
 
 export const Playback = defineTaggedUnion({
   Stopped: {},
+  // A song was asked for and hasn't started yet.
   Loading: {},
   Playing: {},
+  // A song that was playing ran out of what has arrived and waits for more.
+  Buffering: {},
   Paused: {},
   Failed: { reason: Schema.String },
 })
@@ -87,12 +91,14 @@ export const Message = defineMessageUnion({
   ClickedTrack: { index: Schema.Number },
   ChangedSeekPosition: { value: Schema.String },
   CommittedSeekPosition: { value: Schema.String },
+  PressedSeekKey: { deltaMs: Schema.Number },
   AudioReportedTime: {
     positionMs: Schema.Number,
     maybeDurationMs: Schema.Option(Schema.Number),
   },
   AudioSeeked: {},
   AudioStartedPlaying: {},
+  AudioStartedWaiting: {},
   AudioPaused: {},
   AudioEnded: {},
   AudioFailed: {},
@@ -174,7 +180,7 @@ const Resume = Command.define('Resume', {
   ),
 })
 
-const Pause = Command.define('Pause', {
+export const Pause = Command.define('Pause', {
   messages: [Message.CompletedPause],
   execute: AudioOutput.get.pipe(
     Effect.tap(output => Effect.sync(() => output.pause())),
@@ -344,11 +350,44 @@ const previous = (model: Model): UpdateReturn =>
       }
     : startTrackAt(model, model.index - 1)
 
+const seekTo = (model: Model, positionMs: number): UpdateReturn => ({
+  model: modifyFields(model, {
+    positionMs: () => positionMs,
+    scrub: () => Scrub.Seeking({ positionMs }),
+  }),
+  commands: [Seek({ positionMs })],
+})
+
+// Whether ⏸ is what the fan would reach for: sound is coming out, or is on
+// its way.
+const isPlayingOrAboutTo = (model: Model): boolean =>
+  model.playback._tag === 'Playing' ||
+  model.playback._tag === 'Buffering' ||
+  model.playback._tag === 'Loading'
+
+// NOTE: The seek bar's own arrow-key step is a thousandth of the song (see
+// SEEK_SCALE), a fifth of a second of a three-minute one. The keys move by
+// what a listener expects instead; dragging keeps the fine scale.
+const SEEK_KEY_MS = 5000
+const SEEK_PAGE_MS = 30_000
+
+const seekKeyDelta = (key: string): Option.Option<number> =>
+  key === 'ArrowRight' || key === 'ArrowUp'
+    ? Option.some(SEEK_KEY_MS)
+    : key === 'ArrowLeft' || key === 'ArrowDown'
+      ? Option.some(-SEEK_KEY_MS)
+      : key === 'PageUp'
+        ? Option.some(SEEK_PAGE_MS)
+        : key === 'PageDown'
+          ? Option.some(-SEEK_PAGE_MS)
+          : Option.none()
+
 export const update = (model: Model, message: Message) =>
   Message.match<UpdateReturn>(message, {
     ClickedTogglePlay: () =>
       Playback.match<UpdateReturn>(model.playback, {
         Playing: () => ({ model, commands: [Pause()] }),
+        Buffering: () => ({ model, commands: [Pause()] }),
         Loading: () => ({ model, commands: [Pause()] }),
         Paused: () => ({
           model: modifyFields(model, { playback: () => Playback.Loading() }),
@@ -426,6 +465,17 @@ export const update = (model: Model, message: Message) =>
             model: modifyFields(model, { playback: () => Playback.Playing() }),
           },
 
+    // NOTE: Only a song that was playing: one still loading is already shown
+    // as loading, and a paused one that waits is still paused.
+    AudioStartedWaiting: () =>
+      model.playback._tag === 'Playing'
+        ? {
+            model: modifyFields(model, {
+              playback: () => Playback.Buffering(),
+            }),
+          }
+        : { model },
+
     AudioPaused: () =>
       model.playback._tag === 'Stopped'
         ? { model }
@@ -466,6 +516,7 @@ export const update = (model: Model, message: Message) =>
     RemoteRequestedPlay: () =>
       Playback.match<UpdateReturn>(model.playback, {
         Playing: () => ({ model }),
+        Buffering: () => ({ model }),
         Loading: () => ({ model }),
         Paused: () => ({
           model: modifyFields(model, { playback: () => Playback.Loading() }),
@@ -476,28 +527,32 @@ export const update = (model: Model, message: Message) =>
       }),
 
     RemoteRequestedPause: () =>
-      model.playback._tag === 'Playing' || model.playback._tag === 'Loading'
-        ? { model, commands: [Pause()] }
-        : { model },
+      isPlayingOrAboutTo(model) ? { model, commands: [Pause()] } : { model },
 
     RemoteRequestedNext: () =>
       hasNext(model) ? startTrackAt(model, model.index + 1) : { model },
 
     RemoteRequestedPrevious: () => previous(model),
 
-    RemoteRequestedSeek: ({ positionMs }) => {
-      const target = Number.clamp(positionMs, {
-        minimum: 0,
-        maximum: Math.max(model.durationMs, positionMs),
-      })
-      return {
-        model: modifyFields(model, {
-          positionMs: () => target,
-          scrub: () => Scrub.Seeking({ positionMs: target }),
+    RemoteRequestedSeek: ({ positionMs }) =>
+      seekTo(
+        model,
+        Number.clamp(positionMs, {
+          minimum: 0,
+          maximum: Math.max(model.durationMs, positionMs),
         }),
-        commands: [Seek({ positionMs: target })],
-      }
-    },
+      ),
+
+    PressedSeekKey: ({ deltaMs }) =>
+      model.durationMs > 0
+        ? seekTo(
+            model,
+            Number.clamp(shownPositionMs(model) + deltaMs, {
+              minimum: 0,
+              maximum: model.durationMs,
+            }),
+          )
+        : { model },
 
     FailedPlay: ({ reason }) => ({
       model: modifyFields(model, {
@@ -535,6 +590,7 @@ const toMessage = (event: AudioEvent): Message =>
       }),
     Seeked: () => Message.AudioSeeked(),
     Playing: () => Message.AudioStartedPlaying(),
+    Waiting: () => Message.AudioStartedWaiting(),
     Paused: () => Message.AudioPaused(),
     Ended: () => Message.AudioEnded(),
     Failed: () => Message.AudioFailed(),
@@ -583,9 +639,10 @@ const progressRatio = (model: Model): number =>
 const statusLine = (model: Model, track: Track): string =>
   Playback.match(model.playback, {
     Failed: ({ reason }) => reason,
-    Loading: () => `${track.detail} · loading`,
+    Loading: () => `${track.detail}${DOT}loading`,
     Stopped: () => track.detail,
     Playing: () => track.detail,
+    Buffering: () => `${track.detail}${DOT}buffering`,
     Paused: () => track.detail,
   })
 
@@ -593,8 +650,7 @@ export const view = Submodel.defineView<Model, Message>((model, h): Html =>
   Option.match(currentTrack(model), {
     onNone: () => h.empty,
     onSome: track => {
-      const isPlaying =
-        model.playback._tag === 'Playing' || model.playback._tag === 'Loading'
+      const isPlaying = isPlayingOrAboutTo(model)
       return h.section(
         [
           h.AriaLabel('Player'),
@@ -665,7 +721,7 @@ export const view = Submodel.defineView<Model, Message>((model, h): Html =>
                                 'truncate text-[10px] uppercase tracking-widest text-signal',
                               ),
                             ],
-                            [statusLine(model, track)],
+                            dotted(statusLine(model, track), h),
                           ),
                     ],
                   ),
@@ -704,6 +760,11 @@ export const view = Submodel.defineView<Model, Message>((model, h): Html =>
                     h.Disabled(model.durationMs <= 0),
                     h.Style({ '--progress': `${progressRatio(model) * 100}%` }),
                     h.OnInput(value => Message.ChangedSeekPosition({ value })),
+                    h.OnKeyDownPreventDefault(key =>
+                      Option.map(seekKeyDelta(key), deltaMs =>
+                        Message.PressedSeekKey({ deltaMs }),
+                      ),
+                    ),
                     h.OnChange(value =>
                       Message.CommittedSeekPosition({ value }),
                     ),

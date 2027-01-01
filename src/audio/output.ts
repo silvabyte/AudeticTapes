@@ -35,6 +35,9 @@ export type AudioEvent =
     }
   | { readonly _tag: 'Seeked' }
   | { readonly _tag: 'Playing' }
+  // The song ran out of what has arrived (a slow or lost connection) and
+  // waits for more. `Playing` follows when it goes on.
+  | { readonly _tag: 'Waiting' }
   | { readonly _tag: 'Paused' }
   | { readonly _tag: 'Ended' }
   | { readonly _tag: 'Failed' }
