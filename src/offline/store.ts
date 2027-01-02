@@ -174,7 +174,7 @@ const isFileHere: IsAudioHere = url =>
 const sweepWeb = (kept: ReadonlySet<string>): Promise<void> =>
   write(AUDIO_STORE, audio => {
     Array.fromIterable(savedUrls)
-      .filter(url => !kept.has(url))
+      .filter(url => !kept.has(url) && !asked.has(url))
       .forEach(url => {
         savedUrls.delete(url)
         audio.delete(url)
@@ -186,15 +186,20 @@ const sweepWeb = (kept: ReadonlySet<string>): Promise<void> =>
 const sweep = async (kept: ReadonlySet<string>): Promise<void> => {
   try {
     await (hasNativeAudio()
-      ? TapesAudio.sweepDownloads({ keep: Array.fromIterable(kept) })
+      ? TapesAudio.sweepDownloads({ keep: [...kept, ...asked] })
       : sweepWeb(kept))
   } catch {
     return
   }
 }
 
-// Saves wait for the sweep the app starts with, so it can never take a song
-// that is being saved.
+// The sweep goes by the saved tapes as they were read, and a save can begin
+// before that reading is done: its tape isn't in the list yet. Two things
+// keep the sweep from ever taking a song a save needs. Every URL a save has
+// asked for since the app started is left alone, whether or not a tape lists
+// it yet; and a save that begins while a sweep is under way waits for it, so
+// it never counts on a leftover copy the sweep is about to delete.
+const asked = new Set<string>()
 const boot = { swept: Promise.resolve() }
 
 // The saved tapes. One whose audio is missing (a phone restored from a
@@ -314,14 +319,21 @@ interface Saving {
 
 const saving = new Map<string, Saving>()
 
+// The removals under way, by URL. A save of a song that is being removed
+// (another tape asked for it in that moment) starts once the removal is
+// done: started sooner, it could find the copy that is about to go and call
+// the song saved.
+const removing = new Map<string, Promise<void>>()
+
 // Downloads one song (or take) for offline listening. Returns its size.
 export const saveAudio = (url: string, savedAt: number): Promise<number> => {
+  asked.add(url)
   const underWay = saving.get(url)
   if (underWay !== undefined) {
     return underWay.done
   }
   const stop = new AbortController()
-  const done = boot.swept
+  const done = Promise.all([boot.swept, removing.get(url)])
     .then(() =>
       hasNativeAudio()
         ? TapesAudio.download({ url }).then(({ bytes }) => bytes)
@@ -340,7 +352,7 @@ export const saveAudio = (url: string, savedAt: number): Promise<number> => {
 // cancelled the save) is stopped first, so it neither goes on using the
 // artist's site and the fan's data for a song nobody wants, nor lands after
 // the removal.
-export const removeAudio = async (url: string): Promise<void> => {
+const removeNow = async (url: string): Promise<void> => {
   // NOTE: The Android plugin stops its own download and removes the file
   // after it.
   if (hasNativeAudio()) {
@@ -355,6 +367,22 @@ export const removeAudio = async (url: string): Promise<void> => {
     savedUrls.delete(url)
     audio.delete(url)
   })
+}
+
+export const removeAudio = (url: string): Promise<void> => {
+  const removal = removeNow(url)
+  // NOTE: Also when it fails: saves must never wait on a removal for good.
+  const settled = removal.then(
+    () => undefined,
+    () => undefined,
+  )
+  removing.set(url, settled)
+  void settled.then(() => {
+    if (removing.get(url) === settled) {
+      removing.delete(url)
+    }
+  })
+  return removal
 }
 
 // The fan's copy of `url` as a Blob, when this device has one. The web

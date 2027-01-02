@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 const device = vi.hoisted(() => {
   const records: Array<string> = []
   const swept: Array<string> = []
-  return { files: new Set<string>(), records, swept }
+  // Removals wait here until the test lets them through.
+  const removals: Array<() => void> = []
+  return { files: new Set<string>(), records, swept, removals }
 })
 
 vi.mock('../audio/plugin', () => ({
@@ -23,6 +25,13 @@ vi.mock('../audio/plugin', () => ({
         }
       })
     },
+    removeDownload: ({ url }: { url: string }) =>
+      new Promise<void>(resolve => {
+        device.removals.push(() => {
+          device.files.delete(url)
+          resolve()
+        })
+      }),
     download: async ({ url }: { url: string }) => {
       device.files.add(url)
       return { bytes: 1000 }
@@ -34,7 +43,15 @@ vi.mock('../idb', () => ({
   connectTo: () => async () => device.records,
 }))
 
-const { encodeTape, listTapes, saveAudio } = await import('./store')
+const { encodeTape, listTapes, removeAudio, saveAudio } =
+  await import('./store')
+
+// One turn of the event loop: whatever was ready to run has run. Not a wait
+// on the clock.
+const everythingQueued = (): Promise<void> =>
+  new Promise(resolve => {
+    setTimeout(resolve)
+  })
 
 const src = (id: string): string =>
   `https://wrens.example/api/takes/${id}/audio`
@@ -52,6 +69,7 @@ describe('the tapes saved on this device', () => {
   beforeEach(() => {
     device.files = new Set()
     device.swept = []
+    device.removals = []
     device.records = [
       encodeTape({
         ref: 'https://wrens.example/album/tidelines',
@@ -78,6 +96,33 @@ describe('the tapes saved on this device', () => {
     expect(tape?.isComplete).toBe(true)
     expect(device.swept).toEqual([src('left-behind')])
     expect(device.files).toEqual(new Set([src('a'), src('b'), src('c')]))
+  })
+
+  test('a song saved before the saved tapes were read isn’t taken for a leftover', async () => {
+    // The fan tapped Save the moment the app opened: the song is here, and
+    // its tape isn't among the ones the clean-up goes by.
+    device.files = new Set([src('a'), src('b'), src('left-behind')])
+    const early = saveAudio(src('just-asked-for'), 43)
+    await listTapes()
+    await early
+    // NOTE: A save waits for the clean-up, so this one ends after it.
+    await saveAudio(src('c'), 44)
+    expect(device.swept).toEqual([src('left-behind')])
+    expect(device.files.has(src('just-asked-for'))).toBe(true)
+  })
+
+  test('a song asked for again while it is being removed is saved after the removal', async () => {
+    device.files = new Set([src('a')])
+    const removal = removeAudio(src('a'))
+    // Another tape with the same song is saved in that moment.
+    const save = saveAudio(src('a'), 43)
+    // The removal finishes only after the save has had every chance to go
+    // ahead of it.
+    await everythingQueued()
+    device.removals.forEach(finish => finish())
+    await removal
+    await save
+    expect(device.files.has(src('a'))).toBe(true)
   })
 
   test('nothing is cleared out while a saved tape can’t be read', async () => {
